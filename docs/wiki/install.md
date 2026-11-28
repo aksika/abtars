@@ -37,8 +37,8 @@ When setting up the full stack, install in this order:
 
 abmind personalizes its `SOUL.md` with the agent name it can discover when
 it installs. Installing it after abtars means it picks up the name
-automatically (or pass it explicitly with `abmind install --agent-name
-<name>` on a fresh install). Installing it first leaves the default, which
+automatically (or pass it explicitly with `abmind install --agent-name <name>`
+on a fresh install). Installing it first leaves the default, which
 you then fix by editing the first line of `SOUL.md` by hand (see [Quick
 Start](./quickstart.md)).
 
