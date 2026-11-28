@@ -25,7 +25,7 @@ import type { AbtarsMemoryRuntime } from "./memory-runtime.js";
 import type { IdleSave } from "./idle-save.js";
 import type { ConversationBuffer } from "./conversation-buffer.js";
 import type { RunningJob } from "./tasks/task-queue.js";
-import { isTrustedScheduledAnnouncement, type InboundMessage, type PlatformAdapter, type DeliveryCorrelation, type MainDeliveryResult } from "../types/platform.js";
+import { isSyntheticTurnText, isTrustedScheduledAnnouncement, type InboundMessage, type PlatformAdapter, type DeliveryCorrelation, type MainDeliveryResult } from "../types/platform.js";
 import { updateOwnedBridgeLockField } from "./transport/bridge-lock-transport.js";
 import { createMessageContext, runPipeline, voiceMiddleware, sessionSelectionMiddleware, commandMiddleware, pausedGuardMiddleware, busyGuardMiddleware, emergencyRouteMiddleware } from "./pipeline/index.js";
 import { codingRouteMiddleware } from "./pipeline/coding-route.js";
@@ -897,8 +897,7 @@ export async function handleInboundMessage(
     // errors on their own messages, and deliver/announce notifications are queryable via /kanban.
     // #1724: scheduled-announcement events join the same convention; their
     // delivery failure is owned by the Kanban retry/unknown state machine.
-    const SYNTHETIC_PREFIXES = ["[SESSION START]", "[SYSTEM]", "[TASK COMPLETE]", "[SCHEDULED TASK COMPLETED]"];
-    const notifyUser = !SYNTHETIC_PREFIXES.some(p => text.startsWith(p));
+    const notifyUser = !isSyntheticTurnText(text);
     const isTimeout = errStr.includes("timed out") || errStr.includes("Prompt already in progress");
 
     // #1940: Pi owns overflow recovery (compact and retry); there is no

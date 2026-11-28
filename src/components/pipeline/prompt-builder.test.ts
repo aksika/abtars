@@ -119,6 +119,24 @@ describe("#1928 — owner packet injection", () => {
     expect(result.recalledHits).toEqual([]);
   });
 
+  it("keeps the Dreamy offer out of boot-greeting and group turns", async () => {
+    const turns: Array<{ isGroup: boolean; text: string }> = [
+      { isGroup: false, text: "[SESSION START] You just came online. Greet the user." },
+      { isGroup: false, text: "[TASK COMPLETE] Report ready." },
+      { isGroup: true, text: "what is the plan for today" },
+    ];
+    for (const turn of turns) {
+      const recall = vi.fn().mockResolvedValue({ hits: [], context: "", status: "skipped" });
+      await buildPrompt(
+        { userId: "master", channelId: "1", platform: "telegram", isGroup: turn.isGroup } as never,
+        turn.text,
+        baseDeps(recallRuntime(recall)),
+        masterRegistry(),
+      );
+      expect(recall).toHaveBeenCalledWith(expect.objectContaining({ profile: "recall_fast", intent: "explicit" }));
+    }
+  });
+
   it("injects nothing on empty evidence, with the skip visible in the log", async () => {
     const recall = vi.fn().mockResolvedValue({ hits: [], context: "", status: "skipped", omissionReasons: [] });
     const result = await buildPrompt(

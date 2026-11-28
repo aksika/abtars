@@ -59,6 +59,14 @@ export function isTrustedScheduledAnnouncement(
     && internal[SCHEDULED_ANNOUNCEMENT_TOKEN] === true;
 }
 
+/** Bridge-authored turn prefixes (boot greeting, system notices, task
+ *  completions). These turns are not the user speaking. */
+export const SYNTHETIC_TURN_PREFIXES: readonly string[] = ["[SESSION START]", "[SYSTEM]", "[TASK COMPLETE]", "[SCHEDULED TASK COMPLETED]"];
+
+export function isSyntheticTurnText(text: string): boolean {
+  return SYNTHETIC_TURN_PREFIXES.some((prefix) => text.startsWith(prefix));
+}
+
 export interface SendOpts {
   threadId?: string;
   parseMode?: string;

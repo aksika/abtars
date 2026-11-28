@@ -14,7 +14,7 @@ import type { AbtarsMemoryRuntime, MemoryWritePhase } from "../memory-runtime.js
 import { attemptMemoryMutation, logSkippedMemoryMutation, asSessionSoulBundle } from "../memory-runtime.js";
 import { inboundExecutionKey, inboundMessageKey } from "../memory-operation-key.js";
 import type { ConversationBuffer } from "../conversation-buffer.js";
-import { isTrustedScheduledAnnouncement, type InboundMessage } from "../../types/platform.js";
+import { isSyntheticTurnText, isTrustedScheduledAnnouncement, type InboundMessage } from "../../types/platform.js";
 import type { UserRegistry } from "../user-registry.js";
 import { sessionTypeOf } from "../spin-types.js";
 
@@ -228,10 +228,17 @@ export async function buildPrompt(
         // numeric-ref selection, or local rendering: citations name the
         // owner ref keys carried on each hit.
         const t0 = performance.now();
+        // #1965: only a genuine one-to-one owner turn may carry abmind's
+        // Dreamy question. Bridge-authored turns (boot greeting, system and
+        // task notices, scheduled announcements) and group chats recall
+        // without it.
+        const ownerConversationTurn = !isGroup
+          && !isSyntheticTurnText(text)
+          && !isTrustedScheduledAnnouncement(msg.internal);
         const recall = await memoryRuntime.recall({
           query: text,
           profile: "recall_fast",
-          intent: "automatic",
+          intent: ownerConversationTurn ? "automatic" : "explicit",
           rawTurn: text,
           userId,
           limit: ACTIVE_MEMORY_LIMIT,
