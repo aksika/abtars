@@ -119,6 +119,21 @@ describe("#1928 — owner packet injection", () => {
     expect(result.recalledHits).toEqual([]);
   });
 
+  it("injects a text-only packet with an open loop and no hits", async () => {
+    const LOOP = "[Open loop — follow-up]\nEarlier the user wanted to come back to this when it became relevant:\n\"revisit the sidecar installer after the migration\" (when: the migration is complete and verified). It looks relevant now: the migration completed.\nIn this reply, briefly ask the user whether to pick it up.";
+    const recall = vi.fn().mockResolvedValue({ hits: [], context: LOOP, status: "skipped" });
+    const result = await buildPrompt(
+      { userId: "master", channelId: "1", platform: "telegram", isGroup: false } as never,
+      "hello",
+      baseDeps(recallRuntime(recall)),
+      masterRegistry(),
+    );
+    const block = memoryBlock(result.prompt);
+    expect(block).toContain(LOOP);
+    expect(block).not.toContain("do not repeat");
+    expect(result.recalledHits).toEqual([]);
+  });
+
   it("keeps the Dreamy offer out of boot-greeting and group turns", async () => {
     const turns: Array<{ isGroup: boolean; text: string }> = [
       { isGroup: false, text: "[SESSION START] You just came online. Greet the user." },
