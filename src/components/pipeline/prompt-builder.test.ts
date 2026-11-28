@@ -89,6 +89,7 @@ describe("#1928 — owner packet injection", () => {
 
     expect(recall).toHaveBeenCalledWith(expect.objectContaining({
       profile: "recall_fast",
+      intent: "automatic",
       rawTurn: "how do I deploy",
       userId: "master",
     }));
@@ -101,6 +102,21 @@ describe("#1928 — owner packet injection", () => {
       "db:durable:2:u1:1",
       "db:durable:3:u1:1",
     ]);
+  });
+
+  it("injects a text-only packet with no hits (Dreamy question offer)", async () => {
+    const DREAMY = "[Dreamy — memory maintenance]\nDreamy needs the user's help with one memory. In this reply, ask the user:\n\"Which city do you live in now: Munich or Berlin?\"";
+    const recall = vi.fn().mockResolvedValue({ hits: [], context: DREAMY, status: "skipped" });
+    const result = await buildPrompt(
+      { userId: "master", channelId: "1", platform: "telegram", isGroup: false } as never,
+      "hello",
+      baseDeps(recallRuntime(recall)),
+      masterRegistry(),
+    );
+    const block = memoryBlock(result.prompt);
+    expect(block).toContain(DREAMY);
+    expect(block).not.toContain("do not repeat");
+    expect(result.recalledHits).toEqual([]);
   });
 
   it("injects nothing on empty evidence, with the skip visible in the log", async () => {

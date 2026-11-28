@@ -234,9 +234,9 @@ describe("TelegramAdapter", () => {
     });
   });
 
-  it("routes boot metadata directly so Telegram does not discard the question", async () => {
+  it("routes trusted boot metadata directly", async () => {
     await adapter.start();
-    const internal = { kind: "boot_greeting", dreamQuestion: { id: "q-1", text: "Which city do you prefer?" } } as InternalBootMetadata;
+    const internal = { kind: "boot_greeting" } as InternalBootMetadata;
     Object.defineProperty(internal, BOOT_GREETING_TOKEN, { value: true, enumerable: false });
     adapter.injectMessage({
       platform: "telegram", channelId: "42", senderId: "42", senderName: "Test",

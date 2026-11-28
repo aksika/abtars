@@ -81,9 +81,7 @@ export class RecomposableMemoryRuntime implements RecomposableMemoryRuntimeContr
       // Stable nested object: a consumer that captures `facade.dreamQuestions`
       // before the upgrade must not retain the unavailable delegate.
       dreamQuestions: {
-        nextPending: (...args) => resolve().dreamQuestions.nextPending(...args),
         list: (...args) => resolve().dreamQuestions.list(...args),
-        markAsked: (...args) => resolve().dreamQuestions.markAsked(...args),
         dismiss: (...args) => resolve().dreamQuestions.dismiss(...args),
       },
 

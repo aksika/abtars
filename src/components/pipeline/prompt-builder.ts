@@ -231,16 +231,20 @@ export async function buildPrompt(
         const recall = await memoryRuntime.recall({
           query: text,
           profile: "recall_fast",
+          intent: "automatic",
           rawTurn: text,
           userId,
           limit: ACTIVE_MEMORY_LIMIT,
         });
-        if (recall.hits.length > 0) {
-          const block = `[MEMORY CONTEXT — auto-recalled, do not repeat verbatim]\n${recall.context}\n(Reference keys are shown as [n] (ref); if your answer relies on them, end your reply with [SUPPORT: ref, ...] listing only those refs.)\n[/MEMORY CONTEXT]`;
+        // #1965: inject whenever the owner packet carries text. Skipped or
+        // no-hit packets may still carry the Dreamy question section; the
+        // header must not forbid restating it to the user.
+        if (recall.context.length > 0) {
+          const block = `[MEMORY CONTEXT — auto-recalled]\n${recall.context}\n(Reference keys are shown as [n] (ref); if your answer relies on them, end your reply with [SUPPORT: ref, ...] listing only those refs.)\n[/MEMORY CONTEXT]`;
           volatileContext.push({ kind: "recall", content: block });
           prompt = `${block}\n\n${prompt}`;
           recalledHits = recall.hits.map((h) => ({ ref: h.ref, contentEn: h.content }));
-          logDebug(TAG, `Active recall: ${recall.hits.length} hits injected, status=${recall.status}, ${block.length} chars, ${Math.round(performance.now() - t0)}ms`);
+          logDebug(TAG, `Active recall: ${recall.hits.length} hits, status=${recall.status}, ${block.length} chars, ${Math.round(performance.now() - t0)}ms`);
           logTrace(TAG, `recall content: ${block}`);
         }
         logDebug(TAG, `Active recall outcome: status=${recall.status} omissions=${(recall.omissionReasons ?? []).join("; ") || "none"}`);

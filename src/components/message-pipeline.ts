@@ -20,23 +20,12 @@ import { beginAnswerSend, publishAnswerRecord, resolveAnswerSupport, peekToolEvi
 /** Retry a send operation on transient network errors. */
 import { retrySend } from "./pipeline/delivery-retry.js";
 
-/** A compaction trigger is eligible only after the assistant row has a
- * durable identity. `attemptMemoryMutation` intentionally swallows write
- * failures, so callers must inspect its result rather than infer success from
- * the absence of a thrown exception. */
-function hasDurableMessageId(
-  result: { ok: true; value: unknown } | { ok: false },
-): boolean {
-  if (!result.ok || !result.value || typeof result.value !== "object") return false;
-  return "id" in result.value && typeof (result.value as { id?: unknown }).id === "number";
-}
 import type { IKiroTransport } from "./transport/kiro-transport.js";
 import type { AbtarsMemoryRuntime } from "./memory-runtime.js";
 import type { IdleSave } from "./idle-save.js";
 import type { ConversationBuffer } from "./conversation-buffer.js";
 import type { RunningJob } from "./tasks/task-queue.js";
 import { isTrustedScheduledAnnouncement, type InboundMessage, type PlatformAdapter, type DeliveryCorrelation, type MainDeliveryResult } from "../types/platform.js";
-import { BOOT_GREETING_TOKEN } from "../types/platform.js";
 import { updateOwnedBridgeLockField } from "./transport/bridge-lock-transport.js";
 import { createMessageContext, runPipeline, voiceMiddleware, sessionSelectionMiddleware, commandMiddleware, pausedGuardMiddleware, busyGuardMiddleware, emergencyRouteMiddleware } from "./pipeline/index.js";
 import { codingRouteMiddleware } from "./pipeline/coding-route.js";
@@ -75,36 +64,6 @@ export function describePipelineError(err: unknown): string {
 }
 
 const TAG = "pipeline";
-const BOOT_GREETING_TEXT = "[SESSION START] You just came online. Greet the user.";
-
-/** #1515: code-owned, deterministic user-visible suffix prefix for boot
- *  questions. Never model-authored; question text itself is validated by the
- *  server before persistence. */
-export const DREAMY_QUESTION_SUFFIX_PREFIX = "Dreamy needs your help with one memory: ";
-
-/**
- * #1515: owner-scoped `pending -> asked` settlement after a durable assistant
- * record. Never throws through the message pipeline: a failure logs one
- * bounded diagnostic and leaves the server row pending — the server CAS makes
- * a later retry safe and preserves the first delivery key.
- */
-export async function settleDreamQuestion(
-  deps: PipelineDeps,
-  question: { id: string },
-  userId: string,
-  deliveryKey: string,
-): Promise<void> {
-  const settle = deps.settleDreamQuestion;
-  if (!settle) return;
-  try {
-    await settle({ id: question.id, userId, deliveryKey });
-  } catch (err) {
-    const code = err && typeof err === "object" && "code" in err
-      ? String((err as { code: unknown }).code)
-      : "unknown";
-    logWarn(TAG, `dream question settlement failed (id=${question.id} code=${code}) — row stays pending`);
-  }
-}
 
 /** Reset by bridge-app on inbound message to re-enable floating compaction. */
 
@@ -193,10 +152,6 @@ export interface PipelineDeps extends TransportDeps, MemoryDeps, VoiceDeps {
   registry?: { getStates(): Record<string, import("./service-registry.js").ServiceState> };
   /** bridge.lock path for heartbeat liveness check. */
   bridgeLockPath?: string;
-  /** #1515: optional owner-scoped asked-CAS settlement after a durable
-   *  assistant record for a boot-greeting question. Must never throw through
-   *  the pipeline; failure leaves the server row pending. */
-  settleDreamQuestion?: (input: { id: string; userId: string; deliveryKey: string }) => Promise<void>;
 }
 
 /**
@@ -355,7 +310,6 @@ export async function handleInboundMessage(
   let typingTtlTimer: ReturnType<typeof setTimeout> | undefined;
   let toolElapsedTimer: ReturnType<typeof setInterval> | undefined;
   let streamMsgId: number | string | undefined; // tool indicator message (editable)
-  let assistantDurablyRecorded = false;
   let evidenceExecutionId: string | undefined;
   const deliveryFallbackId = randomUUID();
   /** #1619: pipeline-owned incremental delivery controller (master/direct, non-TUI). */
@@ -700,20 +654,6 @@ export async function handleInboundMessage(
       }
     }
 
-    // #1515: deterministic boot-greeting question composition. Only the
-    // automatic boot message (trusted internal metadata set by Spin) carries
-    // a question. The provider never sees it — it is appended here, once,
-    // after response normalization/redaction and before chunking, send, TTS,
-    // or assistant-memory write. Empty, reaction-only, no-reply, think-only,
-    // or failed-generation outcomes bypass composition AND settlement.
-    const bootQuestion = msg.text === BOOT_GREETING_TEXT && msg.internal?.kind === "boot_greeting" && msg.internal[BOOT_GREETING_TOKEN] === true
-      ? msg.internal.dreamQuestion
-      : undefined;
-    const bootQuestionDelivered = Boolean(bootQuestion?.id && bootQuestion.text && userResponse.trim().length > 0);
-    if (bootQuestionDelivered) {
-      userResponse = `${userResponse}\n\n${DREAMY_QUESTION_SUFFIX_PREFIX}${bootQuestion!.text}`;
-    }
-
     const terminalSupport = supportFor(userResponse, terminalDeclaredSupportIds);
 
     // --- #936: Simple delivery (non-master sessions) ---
@@ -744,12 +684,10 @@ export async function handleInboundMessage(
         }
       }
       // Record assistant response to memory (skipped for K — skill-isolated).
-      // #1515: generic synthetic greetings stay excluded; a question-bearing
-      // boot greeting is recorded with a storage-only marker so the user's
-      // reply appears beside the question in the next sleep transcript.
+      // Generic synthetic boot greetings stay excluded.
       // #1946 R2: when memory applies but the runtime is not ready, the skip
       // is logged at WARN (family + key fingerprint, never content).
-      const simpleAssistantApplies = !isSkillSession && registry.byUserId.get(userId)?.role !== "guest" && (!text.startsWith("[SESSION START]") || bootQuestionDelivered);
+      const simpleAssistantApplies = !isSkillSession && registry.byUserId.get(userId)?.role !== "guest" && !text.startsWith("[SESSION START]");
       if (simpleAssistantApplies && deps.memoryRuntime != null && deps.memoryRuntime.state !== "ready") {
         const timestamp = Date.now();
         const deliveryId = deliveryCorrelation?.executionId ?? `${activeSessionId}-${timestamp}`;
@@ -759,20 +697,14 @@ export async function handleInboundMessage(
         const timestamp = Date.now();
         const deliveryId = deliveryCorrelation?.executionId ?? `${activeSessionId}-${timestamp}`;
         const operationKey = assistantMessageKey(msg.platform, msg.channelId, msg.threadId ?? undefined, userId, deliveryId);
-        const writeResult = await attemptMemoryMutation({
+        await attemptMemoryMutation({
           phase: "after_delivery",
           family: "assistant",
           operationKey,
-          run: () => deps.memoryRuntime!.recordMessage({ role: "assistant", content: bootQuestionDelivered ? `[WAKE-UP QUESTION id=${bootQuestion!.id}] ${userResponse}` : userResponse, timestamp, userId, sessionId: activeSessionId }, operationKey),
+          run: () => deps.memoryRuntime!.recordMessage({ role: "assistant", content: userResponse, timestamp, userId, sessionId: activeSessionId }, operationKey),
         });
-        assistantDurablyRecorded = hasDurableMessageId(writeResult);
         // #1940 R1: a failed archive write is never reported as durable;
         // the gap is accepted — no outbox or retry subsystem.
-        // #1515: settle the asked CAS only after a durable assistant record;
-        // the operation key is the delivery key (server CAS keeps the first).
-        if (assistantDurablyRecorded && bootQuestionDelivered) {
-          await settleDreamQuestion(deps, bootQuestion!, userId, operationKey);
-        }
       }
       // #1940: Pi owns threshold and overflow compaction; abmind
       // conversation compaction is retired (R8). No automatic scheduling.
@@ -782,7 +714,7 @@ export async function handleInboundMessage(
       settle(reactionOnly ? "unknown" : (sentAnyChunk ? "sent" : "not_sent"));
       if (isVoice && ttsConfig && adapter.sendVoice) {
         try {
-          const audio = await synthesizeSpeech(bootQuestionDelivered ? userResponse : (cleanAnswer || response).replace(SUPPORT_STRIP_RE, ""), ttsConfig);
+          const audio = await synthesizeSpeech((cleanAnswer || response).replace(SUPPORT_STRIP_RE, ""), ttsConfig);
           if (audio) await adapter.sendVoice(channelId, audio, { threadId: msg.threadId });
         } catch (err) { logAndSwallow(TAG, "TTS", err); }
       }
@@ -864,7 +796,7 @@ export async function handleInboundMessage(
     // #1946 R2: when memory applies but the runtime is not ready, the skip
     // is logged at WARN (family + key fingerprint, never content).
     const isGuest = registry.byUserId.get(userId)?.role === "guest";
-    const assistantApplies = !isSkillSession && !isGuest && (!text.startsWith("[SESSION START]") || bootQuestionDelivered);
+    const assistantApplies = !isSkillSession && !isGuest && !text.startsWith("[SESSION START]");
     if (assistantApplies && deps.memoryRuntime != null && deps.memoryRuntime.state !== "ready") {
       const timestamp = Date.now();
       const deliveryId = lastSentMsgId != null ? String(lastSentMsgId) : (deliveryCorrelation?.executionId ?? `${activeSessionId}-${timestamp}`);
@@ -874,23 +806,18 @@ export async function handleInboundMessage(
       const timestamp = Date.now();
       const deliveryId = lastSentMsgId != null ? String(lastSentMsgId) : (deliveryCorrelation?.executionId ?? `${activeSessionId}-${timestamp}`);
       const operationKey = assistantMessageKey(msg.platform, msg.channelId, msg.threadId ?? undefined, userId, deliveryId);
-      const writeResult = await attemptMemoryMutation({
+      await attemptMemoryMutation({
         phase: "after_delivery",
         family: "assistant",
         operationKey,
         run: () => deps.memoryRuntime!.recordMessage({
-          role: "assistant", content: bootQuestionDelivered ? `[WAKE-UP QUESTION id=${bootQuestion!.id}] ${userResponse}` : userResponse,
+          role: "assistant", content: userResponse,
           timestamp, userId, sessionId: activeSessionId,
           platformMessageId: lastSentMsgId != null ? String(lastSentMsgId) : undefined,
         }, operationKey),
       });
-      assistantDurablyRecorded = hasDurableMessageId(writeResult);
       // #1940 R1: a failed archive write is never reported as durable;
       // the gap is accepted — no outbox or retry subsystem.
-      // #1515: settle the asked CAS only after a durable assistant record.
-      if (assistantDurablyRecorded && bootQuestionDelivered) {
-        await settleDreamQuestion(deps, bootQuestion!, userId, operationKey);
-      }
     }
 
     // #1940: Pi owns threshold and overflow compaction; abmind
@@ -905,7 +832,7 @@ export async function handleInboundMessage(
     if (isVoice && ttsConfig && !pSession.fullMode && adapter.sendVoice) {
       try {
         await adapter.sendTyping?.(channelId, msg.threadId);
-        const audio = await synthesizeSpeech(bootQuestionDelivered ? userResponse : (cleanAnswer || response).replace(SUPPORT_STRIP_RE, ""), ttsConfig);
+        const audio = await synthesizeSpeech((cleanAnswer || response).replace(SUPPORT_STRIP_RE, ""), ttsConfig);
         if (audio) {
           await adapter.sendVoice(channelId, audio, { threadId: msg.threadId });
           logInfo(TAG, `🔊 Voice reply sent (${audio.length} bytes)`);
