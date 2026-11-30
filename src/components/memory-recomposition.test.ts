@@ -46,9 +46,7 @@ function makeReadyRuntime(overrides: Partial<AbtarsMemoryRuntime> = {}): AbtarsM
     instantStore: vi.fn(async () => ({ stored: true as const, memoriesCount: 1, memoryId: 5, semanticRevision: 1 })),
     rebuildFtsIndexes: vi.fn(async () => ({ rebuilt: [] })),
     dreamQuestions: {
-      nextPending: vi.fn(async () => null),
       list: vi.fn(async () => ({ questions: [] })),
-      markAsked: vi.fn(async () => ({ status: "asked" as const })),
       dismiss: vi.fn(async () => ({ status: "dismissed" as const })),
     },
     findSealedSecrets: vi.fn(async () => []),
@@ -101,10 +99,10 @@ describe("RecomposableMemoryRuntime — stable reference across upgrade (#1706)"
     expect(ready.recall).toHaveBeenCalledTimes(1);
 
     // Nested object captured BEFORE upgrade still reaches the ready runtime.
-    await capturedDreams.nextPending("u");
-    expect(ready.dreamQuestions.nextPending).toHaveBeenCalledWith("u");
-    await capturedDreams.markAsked("u", "q1", "d1");
-    expect(ready.dreamQuestions.markAsked).toHaveBeenCalledWith("u", "q1", "d1");
+    await capturedDreams.list("u");
+    expect(ready.dreamQuestions.list).toHaveBeenCalledWith("u");
+    await capturedDreams.dismiss("u", "q1");
+    expect(ready.dreamQuestions.dismiss).toHaveBeenCalledWith("u", "q1");
 
     await rt.close();
     expect(ready.close).toHaveBeenCalledTimes(1);

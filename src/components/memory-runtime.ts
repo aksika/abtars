@@ -22,7 +22,6 @@ export type MemoryRuntimeCapability =
   | "coreKnowledge"
   | "status"
   | "dreamQuestions"
-  | "dreamQuestionsNextPending"
   // #1660: composite local sealed-secret capability (find + resolve on a
   // local route). Absent for signed peers and remote routes.
   | "sealedSecrets";
@@ -110,6 +109,8 @@ export interface RuntimeRecallInput {
   profile: "recall_fast" | "recall_normal" | "recall_full";
   /** Fast requires the verbatim current turn. */
   rawTurn?: string;
+  /** #1965: only automatic per-turn recall may carry the Dreamy question. */
+  intent?: "automatic" | "explicit";
   /** Normal/full anchor: verbatim explicit text and/or 1–50 keywords. */
   text?: string;
   keywords?: string[];
@@ -418,9 +419,7 @@ export interface AbtarsMemoryRuntime {
   /** #1515: optional owner-scoped dream-question lifecycle. Presence of the
    *  `dreamQuestions` capability is checked independently of core recall. */
   dreamQuestions: {
-    nextPending(userId: string): Promise<DreamQuestionWireLike | null>;
     list(userId: string, status?: DreamQuestionStatusLike, limit?: number): Promise<{ questions: DreamQuestionWireLike[] }>;
-    markAsked(userId: string, questionId: string, deliveryKey: string): Promise<{ status: "asked" | "not_found" | "conflict" }>;
     dismiss(userId: string, questionId: string): Promise<{ status: "dismissed" | "not_found" | "already_terminal" }>;
   };
   /** #1660: owner-only sealed label search (metadata only). */
@@ -462,10 +461,7 @@ function projectCapabilities(client: AbmindClientLike): Set<MemoryRuntimeCapabil
   if (methods.has("private.rebuildFts") && features["private_write"] === "true") result.add("rebuildFts");
   if (methods.has("private.getCoreKnowledge")) result.add("coreKnowledge");
   if (methods.has("private.getRuntimeStatus")) result.add("status");
-  if (methods.has("private.dreamQuestions.nextPending")) result.add("dreamQuestionsNextPending");
-  if (methods.has("private.dreamQuestions.nextPending")
-    && methods.has("private.dreamQuestions.list")
-    && methods.has("private.dreamQuestions.markAsked")
+  if (methods.has("private.dreamQuestions.list")
     && methods.has("private.dreamQuestions.dismiss")) result.add("dreamQuestions");
   // #1660: composite local sealed-secret capability. Signed peers never
   // negotiate the resolver (abmind strips both methods), so their presence in
@@ -488,15 +484,11 @@ const DREAM_QUESTION_IDEMPOTENCY_KEY_MAX = 128;
 /** Keep normal keys readable, but never let caller-controlled bounded fields
  * exceed abmind's idempotency-key limit. The hash retains the full tuple so
  * oversized IDs cannot collide merely because they share a prefix. */
-function dreamQuestionIdempotencyKey(kind: "ask" | "dismiss", questionId: string, deliveryKey?: string): string {
-  const raw = deliveryKey === undefined
-    ? `dream-question-${kind}-${questionId}`
-    : `dream-question-${kind}-${questionId}-${deliveryKey}`;
+function dreamQuestionIdempotencyKey(questionId: string): string {
+  const raw = `dream-question-dismiss-${questionId}`;
   if (raw.length <= DREAM_QUESTION_IDEMPOTENCY_KEY_MAX) return raw;
-  const digest = createHash("sha256")
-    .update(JSON.stringify([kind, questionId, deliveryKey ?? ""]), "utf-8")
-    .digest("hex");
-  return `dream-question-${kind}-v1-${digest}`;
+  const digest = createHash("sha256").update(questionId, "utf-8").digest("hex");
+  return `dream-question-dismiss-v1-${digest}`;
 }
 
 /**
@@ -685,6 +677,9 @@ export function createClientRuntime(client: AbmindClientLike): AbtarsMemoryRunti
       const request: Record<string, unknown> = {
         contract: "owned-v1",
         profile: input.profile,
+        // #1965: only automatic per-turn recall may carry the Dreamy
+        // question. Explicit tool/dashboard recalls stay quiet.
+        intent: input.intent ?? "explicit",
         identity: { principal: input.userId },
         ...(input.profile === "recall_fast"
           ? { rawTurn: (input.rawTurn ?? input.query).trim() }
@@ -850,32 +845,14 @@ export function createClientRuntime(client: AbmindClientLike): AbtarsMemoryRunti
     },
 
     dreamQuestions: {
-      async nextPending(userId: string): Promise<DreamQuestionWireLike | null> {
-        requireClientCapability(capabilities, "dreamQuestionsNextPending");
-        const result = await pm.dreamQuestions.nextPending(userId) as unknown;
-        if (result === null || result === undefined) return null;
-        const pending = normalizeDreamQuestion(result);
-        if (pending.status !== "pending") throw new Error("Dream question nextPending returned a non-pending row");
-        return pending;
-      },
       async list(userId: string, status?: DreamQuestionStatusLike, limit?: number): Promise<{ questions: DreamQuestionWireLike[] }> {
         requireClientCapability(capabilities, "dreamQuestions");
         const result = await pm.dreamQuestions.list(userId, status, limit) as unknown;
         return normalizeDreamQuestionList(result);
       },
-      async markAsked(userId: string, questionId: string, deliveryKey: string): Promise<{ status: "asked" | "not_found" | "conflict" }> {
-        requireClientCapability(capabilities, "dreamQuestions");
-        // Stable idempotency key derived from question id + delivery key — a
-        // retry after a crash replays the same CAS instead of double-marking.
-        const result = await pm.dreamQuestions.markAsked(
-          { userId, questionId, deliveryKey },
-          dreamQuestionIdempotencyKey("ask", questionId, deliveryKey),
-        ) as unknown;
-        return normalizeMarkAskedResult(result);
-      },
       async dismiss(userId: string, questionId: string): Promise<{ status: "dismissed" | "not_found" | "already_terminal" }> {
         requireClientCapability(capabilities, "dreamQuestions");
-        const result = await pm.dreamQuestions.dismiss({ userId, questionId }, dreamQuestionIdempotencyKey("dismiss", questionId)) as unknown;
+        const result = await pm.dreamQuestions.dismiss({ userId, questionId }, dreamQuestionIdempotencyKey(questionId)) as unknown;
         return normalizeDismissResult(result);
       },
     },
@@ -979,17 +956,6 @@ function normalizeDreamQuestionList(value: unknown): { questions: DreamQuestionW
   return { questions };
 }
 
-function normalizeMarkAskedResult(value: unknown): { status: "asked" | "not_found" | "conflict" } {
-  if (!value || typeof value !== "object" || Array.isArray(value)) {
-    throw new Error("Dream question markAsked response is malformed");
-  }
-  const status = (value as Record<string, unknown>)["status"];
-  if (status === "asked" || status === "not_found" || status === "conflict") {
-    return { status };
-  }
-  throw new Error(`Dream question markAsked returned unknown status: ${String(status)}`);
-}
-
 function normalizeDismissResult(value: unknown): { status: "dismissed" | "not_found" | "already_terminal" } {
   if (!value || typeof value !== "object" || Array.isArray(value)) {
     throw new Error("Dream question dismiss response is malformed");
@@ -1022,9 +988,7 @@ export function createDisabledRuntime(): AbtarsMemoryRuntime {
     instantStore: async () => { unavailable("instantStore"); return { stored: false, memoriesCount: 0, code: "memory_unavailable", message: "Memory is disabled", requestId: "", retryable: false, action: "stop" as const, stage: "pre_dispatch" as const }; },
     rebuildFtsIndexes: async () => { unavailable("rebuildFtsIndexes"); return { rebuilt: [] }; },
     dreamQuestions: {
-      nextPending: async () => { unavailable("dreamQuestions.nextPending"); return null; },
       list: async () => { unavailable("dreamQuestions.list"); return { questions: [] }; },
-      markAsked: async () => { unavailable("dreamQuestions.markAsked"); return { status: "not_found" as const }; },
       dismiss: async () => { unavailable("dreamQuestions.dismiss"); return { status: "not_found" as const }; },
     },
     findSealedSecrets: async () => { unavailable("findSealedSecrets"); return []; },
@@ -1054,9 +1018,7 @@ export function createUnavailableRuntime(): AbtarsMemoryRuntime {
     instantStore: async () => { unavailable("instantStore"); return { stored: false, memoriesCount: 0, code: "memory_unavailable", message: "Memory unavailable", requestId: "", retryable: false, action: "stop" as const, stage: "pre_dispatch" as const }; },
     rebuildFtsIndexes: async () => { unavailable("rebuildFtsIndexes"); return { rebuilt: [] }; },
     dreamQuestions: {
-      nextPending: async () => { unavailable("dreamQuestions.nextPending"); return null; },
       list: async () => { unavailable("dreamQuestions.list"); return { questions: [] }; },
-      markAsked: async () => { unavailable("dreamQuestions.markAsked"); return { status: "not_found" as const }; },
       dismiss: async () => { unavailable("dreamQuestions.dismiss"); return { status: "not_found" as const }; },
     },
     findSealedSecrets: async () => { unavailable("findSealedSecrets"); return []; },
@@ -1072,6 +1034,27 @@ function emptySoulBundle(): SessionSoulBundle {
 // ── Memory mutation isolation ─────────────────────────────────────────────
 
 export type MemoryWritePhase = "before_model" | "after_delivery";
+
+/**
+ * #1946 R2 — log a skipped archive write with the same shape as a failed
+ * write in `attemptMemoryMutation` (phase, family, key fingerprint; never
+ * content). Called when memory applies to the turn but the runtime is not
+ * ready. Nothing is recorded and nothing is queued.
+ */
+export function logSkippedMemoryMutation(input: {
+  phase: MemoryWritePhase;
+  family: MemoryMutationFamily;
+  operationKey: string;
+}): void {
+  const keyFingerprint = createHash("sha256")
+    .update(input.operationKey, "utf-8")
+    .digest("hex")
+    .slice(0, 12);
+  logWarn(
+    "memory-mutation",
+    `phase=${input.phase} family=${input.family} error=route_not_ready key=${keyFingerprint}..`,
+  );
+}
 
 /**
  * Attempt a memory mutation with safe isolation: catches typed abmind errors,

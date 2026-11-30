@@ -11,10 +11,10 @@ import { interceptLargeMessage } from "../message-interceptor.js";
 import { abmind } from "../../utils/abmind-lazy.js";
 import { getEnv } from "../env-schema.js";
 import type { AbtarsMemoryRuntime, MemoryWritePhase } from "../memory-runtime.js";
-import { attemptMemoryMutation, asSessionSoulBundle } from "../memory-runtime.js";
+import { attemptMemoryMutation, logSkippedMemoryMutation, asSessionSoulBundle } from "../memory-runtime.js";
 import { inboundExecutionKey, inboundMessageKey } from "../memory-operation-key.js";
 import type { ConversationBuffer } from "../conversation-buffer.js";
-import { isTrustedScheduledAnnouncement, type InboundMessage } from "../../types/platform.js";
+import { isSyntheticTurnText, isTrustedScheduledAnnouncement, type InboundMessage } from "../../types/platform.js";
 import type { UserRegistry } from "../user-registry.js";
 import { sessionTypeOf } from "../spin-types.js";
 
@@ -174,14 +174,28 @@ export async function buildPrompt(
   // #1940 R1: memory is decided at abtars start. The inbound archive write is
   // attempted when memory applies to this turn; a failure is reported and
   // logged, never turned into a turn rejection or a retry subsystem.
+  // #1946 R2: when memory applies but the runtime is not ready, the skip is
+  // logged at WARN (family + key fingerprint, never content).
   const userRole = registry.byUserId.get(userId)?.role;
   logTrace(TAG, `recordMessage gate: memory=${memoryRuntime?.state === "ready"} userId=${userId} userRole=${userRole} memoryMode=${memoryMode}`);
-  const recordInbound =
+  const memoryAppliesToInbound =
     deps.memoryConfig.memoryEnabled
-    && memoryRuntime?.state === "ready"
     && memoryMode !== "skill-isolated"
     && userRole !== "guest"
     && !text.startsWith("[SESSION START]");
+  const recordInbound = memoryAppliesToInbound && memoryRuntime?.state === "ready";
+  const inboundKey = (): string => {
+    const trustedAnnouncement = isTrustedScheduledAnnouncement(msg.internal) ? msg.internal : undefined;
+    const messageIdStr = trustedAnnouncement?.eventId
+      ?? (typeof msg.messageId === "number" || typeof msg.messageId === "string" ? String(msg.messageId) : "");
+    const messageTimestamp = msg.timestamp;
+    return messageIdStr
+      ? inboundMessageKey(msg.platform, msg.channelId, msg.threadId, userId, messageIdStr)
+      : inboundExecutionKey(msg.platform, msg.channelId, msg.threadId, userId, `${sessionKey}:${messageTimestamp}`);
+  };
+  if (memoryAppliesToInbound && memoryRuntime != null && memoryRuntime.state !== "ready") {
+    logSkippedMemoryMutation({ phase: "before_model", family: "inbound", operationKey: inboundKey() });
+  }
   if (recordInbound) {
     // #1724: a trusted scheduled-announcement event carries its durable,
     // card-derived identity — delivery retries must deduplicate against the
@@ -189,19 +203,14 @@ export async function buildPrompt(
     // #1873: that row records the historical form from trusted metadata; the
     // live text (one-time announcement instruction) is never persisted.
     const trustedAnnouncement = isTrustedScheduledAnnouncement(msg.internal) ? msg.internal : undefined;
-    const messageIdStr = trustedAnnouncement?.eventId
-      ?? (typeof msg.messageId === "number" || typeof msg.messageId === "string" ? String(msg.messageId) : "");
-    const messageTimestamp = msg.timestamp;
-    const operationKey = messageIdStr
-      ? inboundMessageKey(msg.platform, msg.channelId, msg.threadId, userId, messageIdStr)
-      : inboundExecutionKey(msg.platform, msg.channelId, msg.threadId, userId, `${sessionKey}:${messageTimestamp}`);
+    const operationKey = inboundKey();
     const phase: MemoryWritePhase = "before_model";
     const result = await attemptMemoryMutation({
       phase,
       family: "inbound",
       operationKey,
       run: () => memoryRuntime!.recordMessage(
-        { role: "user", content: trustedAnnouncement?.savedText ?? text, timestamp: messageTimestamp, userId, sessionId: sessionKey, platformMessageId: typeof msg.messageId === "number" || typeof msg.messageId === "string" ? msg.messageId : undefined },
+        { role: "user", content: trustedAnnouncement?.savedText ?? text, timestamp: msg.timestamp, userId, sessionId: sessionKey, platformMessageId: typeof msg.messageId === "number" || typeof msg.messageId === "string" ? msg.messageId : undefined },
         operationKey,
       ),
     });
@@ -219,19 +228,30 @@ export async function buildPrompt(
         // numeric-ref selection, or local rendering: citations name the
         // owner ref keys carried on each hit.
         const t0 = performance.now();
+        // #1965: only a genuine one-to-one owner turn may carry abmind's
+        // Dreamy question. Bridge-authored turns (boot greeting, system and
+        // task notices, scheduled announcements) and group chats recall
+        // without it.
+        const ownerConversationTurn = !isGroup
+          && !isSyntheticTurnText(text)
+          && !isTrustedScheduledAnnouncement(msg.internal);
         const recall = await memoryRuntime.recall({
           query: text,
           profile: "recall_fast",
+          intent: ownerConversationTurn ? "automatic" : "explicit",
           rawTurn: text,
           userId,
           limit: ACTIVE_MEMORY_LIMIT,
         });
-        if (recall.hits.length > 0) {
-          const block = `[MEMORY CONTEXT — auto-recalled, do not repeat verbatim]\n${recall.context}\n(Reference keys are shown as [n] (ref); if your answer relies on them, end your reply with [SUPPORT: ref, ...] listing only those refs.)\n[/MEMORY CONTEXT]`;
+        // #1965: inject whenever the owner packet carries text. Skipped or
+        // no-hit packets may still carry the Dreamy question section; the
+        // header must not forbid restating it to the user.
+        if (recall.context.length > 0) {
+          const block = `[MEMORY CONTEXT — auto-recalled]\n${recall.context}\n(Reference keys are shown as [n] (ref); if your answer relies on them, end your reply with [SUPPORT: ref, ...] listing only those refs.)\n[/MEMORY CONTEXT]`;
           volatileContext.push({ kind: "recall", content: block });
           prompt = `${block}\n\n${prompt}`;
           recalledHits = recall.hits.map((h) => ({ ref: h.ref, contentEn: h.content }));
-          logDebug(TAG, `Active recall: ${recall.hits.length} hits injected, status=${recall.status}, ${block.length} chars, ${Math.round(performance.now() - t0)}ms`);
+          logDebug(TAG, `Active recall: ${recall.hits.length} hits, status=${recall.status}, ${block.length} chars, ${Math.round(performance.now() - t0)}ms`);
           logTrace(TAG, `recall content: ${block}`);
         }
         logDebug(TAG, `Active recall outcome: status=${recall.status} omissions=${(recall.omissionReasons ?? []).join("; ") || "none"}`);

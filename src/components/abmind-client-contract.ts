@@ -52,11 +52,9 @@ export interface AbmindPrivateMemoryLike {
   assembleSessionContext(input: unknown): Promise<unknown>;
   getRuntimeStatus(input?: unknown): Promise<unknown>;
   getCoreKnowledge(input: unknown): Promise<unknown>;
-  /** #1515: owner-scoped durable Dreamy clarification questions. */
+  /** #1515/#1965: owner-scoped durable Dreamy clarification questions. */
   dreamQuestions: {
-    nextPending(userId: string): Promise<unknown>;
     list(userId: string, status?: string, limit?: number): Promise<unknown>;
-    markAsked(input: { userId: string; questionId: string; deliveryKey: string }, idempotencyKey?: string): Promise<unknown>;
     dismiss(input: { userId: string; questionId: string }, idempotencyKey?: string): Promise<unknown>;
   };
   /** #1660: owner-only sealed label search (metadata only). */

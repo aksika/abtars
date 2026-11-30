@@ -1,6 +1,7 @@
 import { describe, it, expect, vi } from "vitest";
 import { buildPrompt } from "./prompt-builder.js";
 import { createDisabledRuntime } from "../memory-runtime.js";
+import * as logger from "../logger.js";
 
 vi.mock("../spin.js", () => ({ spin: { getSessionById: vi.fn(() => undefined) } }));
 
@@ -88,6 +89,7 @@ describe("#1928 — owner packet injection", () => {
 
     expect(recall).toHaveBeenCalledWith(expect.objectContaining({
       profile: "recall_fast",
+      intent: "automatic",
       rawTurn: "how do I deploy",
       userId: "master",
     }));
@@ -100,6 +102,54 @@ describe("#1928 — owner packet injection", () => {
       "db:durable:2:u1:1",
       "db:durable:3:u1:1",
     ]);
+  });
+
+  it("injects a text-only packet with no hits (Dreamy question offer)", async () => {
+    const DREAMY = "[Dreamy — memory maintenance]\nDreamy needs the user's help with one memory. In this reply, ask the user:\n\"Which city do you live in now: Munich or Berlin?\"";
+    const recall = vi.fn().mockResolvedValue({ hits: [], context: DREAMY, status: "skipped" });
+    const result = await buildPrompt(
+      { userId: "master", channelId: "1", platform: "telegram", isGroup: false } as never,
+      "hello",
+      baseDeps(recallRuntime(recall)),
+      masterRegistry(),
+    );
+    const block = memoryBlock(result.prompt);
+    expect(block).toContain(DREAMY);
+    expect(block).not.toContain("do not repeat");
+    expect(result.recalledHits).toEqual([]);
+  });
+
+  it("injects a text-only packet with an open loop and no hits", async () => {
+    const LOOP = "[Open loop — follow-up]\nEarlier the user wanted to come back to this when it became relevant:\n\"revisit the sidecar installer after the migration\" (when: the migration is complete and verified). It looks relevant now: the migration completed.\nIn this reply, briefly ask the user whether to pick it up.";
+    const recall = vi.fn().mockResolvedValue({ hits: [], context: LOOP, status: "skipped" });
+    const result = await buildPrompt(
+      { userId: "master", channelId: "1", platform: "telegram", isGroup: false } as never,
+      "hello",
+      baseDeps(recallRuntime(recall)),
+      masterRegistry(),
+    );
+    const block = memoryBlock(result.prompt);
+    expect(block).toContain(LOOP);
+    expect(block).not.toContain("do not repeat");
+    expect(result.recalledHits).toEqual([]);
+  });
+
+  it("keeps the Dreamy offer out of boot-greeting and group turns", async () => {
+    const turns: Array<{ isGroup: boolean; text: string }> = [
+      { isGroup: false, text: "[SESSION START] You just came online. Greet the user." },
+      { isGroup: false, text: "[TASK COMPLETE] Report ready." },
+      { isGroup: true, text: "what is the plan for today" },
+    ];
+    for (const turn of turns) {
+      const recall = vi.fn().mockResolvedValue({ hits: [], context: "", status: "skipped" });
+      await buildPrompt(
+        { userId: "master", channelId: "1", platform: "telegram", isGroup: turn.isGroup } as never,
+        turn.text,
+        baseDeps(recallRuntime(recall)),
+        masterRegistry(),
+      );
+      expect(recall).toHaveBeenCalledWith(expect.objectContaining({ profile: "recall_fast", intent: "explicit" }));
+    }
   });
 
   it("injects nothing on empty evidence, with the skip visible in the log", async () => {
@@ -202,10 +252,34 @@ describe("buildPrompt inbound archive write (#1940 R1)", () => {
     expect(recordMessage).toHaveBeenCalledTimes(1);
   });
 
-  it("memory not ready: no write attempt and no rejection", async () => {
-    const notReady = { state: "unavailable" as const, capabilities: new Set<string>() } as never;
-    const result = await buildPrompt(masterMsg("m4"), "hello", baseDeps(notReady), masterRegistry());
-    expect(result.prompt).toContain("hello");
+  it("memory not ready: skipped inbound write is logged at WARN, nothing recorded (#1946 R2)", async () => {
+    const warnSpy = vi.spyOn(logger, "logWarn").mockImplementation(() => {});
+    try {
+      const recordMessage = vi.fn().mockResolvedValue({ id: 1 });
+      const notReady = { state: "unavailable" as const, capabilities: new Set<string>(), recordMessage } as never;
+      const result = await buildPrompt(masterMsg("m4"), "hello", baseDeps(notReady), masterRegistry());
+      expect(result.prompt).toContain("hello");
+      expect(recordMessage).not.toHaveBeenCalled();
+      const line = warnSpy.mock.calls.map((c) => String(c[1])).find((s) => s.includes("family=inbound"));
+      expect(line).toBeDefined();
+      expect(line).toContain("error=route_not_ready");
+      expect(line).toMatch(/key=[0-9a-f]{12}\.\./);
+      expect(line).not.toContain("hello");
+    } finally {
+      warnSpy.mockRestore();
+    }
+  });
+
+  it("memory ready: no skip WARN is logged (#1946 R2)", async () => {
+    const warnSpy = vi.spyOn(logger, "logWarn").mockImplementation(() => {});
+    try {
+      const recordMessage = vi.fn().mockResolvedValue({ id: 42 });
+      await buildPrompt(masterMsg("m1b"), "hello", baseDeps(readyRuntime(recordMessage)), masterRegistry());
+      expect(recordMessage).toHaveBeenCalledTimes(1);
+      expect(warnSpy.mock.calls.some((c) => String(c[1]).includes("route_not_ready"))).toBe(false);
+    } finally {
+      warnSpy.mockRestore();
+    }
   });
 
   it("guests, [SESSION START] and skill-isolated turns are not recorded", async () => {

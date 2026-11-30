@@ -311,7 +311,7 @@ describe("Spin — unified session router (#943)", () => {
       session.transport = mockTransport();
       session.messageCount = 5;
       const adapter = { injectMessage: vi.fn() };
-      spin.greetSession(session, 111, "aksika", adapter, undefined, true);
+      spin.greetSession(session, 111, "aksika", adapter, true);
       expect(adapter.injectMessage).toHaveBeenCalledWith(expect.objectContaining({
         text: expect.stringContaining("[SESSION START]"),
       }));

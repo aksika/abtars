@@ -9,14 +9,7 @@ export interface DeliveryCorrelation {
   kind: "final_assistant" | "system" | "tool_status" | "error";
 }
 
-/** #1515: bounded question attached to the automatic boot greeting. Never
- *  enters provider input; only Spin's automatic boot injection creates it. */
-export interface BootGreetingQuestion {
-  id: string;
-  text: string;
-}
-
-/** #1515: trusted internal boot metadata. Only Spin's automatic master boot
+/** Trusted internal boot metadata. Only Spin's automatic master boot
  *  injection may construct it; external platform/TUI/API adapters never read
  *  an inbound `internal` property and never populate it. */
 export const BOOT_GREETING_TOKEN: unique symbol = Symbol("abtars.boot-greeting");
@@ -24,7 +17,6 @@ export interface InternalBootMetadata {
   /** Runtime-only provenance marker; never serialized to an adapter. */
   readonly [BOOT_GREETING_TOKEN]?: true;
   kind: "boot_greeting";
-  dreamQuestion?: BootGreetingQuestion;
 }
 
 /**
@@ -65,6 +57,14 @@ export function isTrustedScheduledAnnouncement(
 ): internal is InternalScheduledAnnouncementMetadata {
   return internal?.kind === "scheduled_announcement"
     && internal[SCHEDULED_ANNOUNCEMENT_TOKEN] === true;
+}
+
+/** Bridge-authored turn prefixes (boot greeting, system notices, task
+ *  completions). These turns are not the user speaking. */
+export const SYNTHETIC_TURN_PREFIXES: readonly string[] = ["[SESSION START]", "[SYSTEM]", "[TASK COMPLETE]", "[SCHEDULED TASK COMPLETED]"];
+
+export function isSyntheticTurnText(text: string): boolean {
+  return SYNTHETIC_TURN_PREFIXES.some((prefix) => text.startsWith(prefix));
 }
 
 export interface SendOpts {

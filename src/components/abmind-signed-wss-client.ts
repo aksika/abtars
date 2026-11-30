@@ -235,9 +235,7 @@ export class AbtarsSignedWssClient implements AbmindClientLike {
       getRuntimeStatus: (p) => this.call("private.getRuntimeStatus", p ?? {}),
       getCoreKnowledge: (p) => this.call("private.getCoreKnowledge", p),
       dreamQuestions: {
-        nextPending: (userId) => this.call("private.dreamQuestions.nextPending", { userId }),
         list: (userId, status, limit) => this.call("private.dreamQuestions.list", { userId, status, limit }),
-        markAsked: (p, key) => this.call("private.dreamQuestions.markAsked", p, key),
         dismiss: (p, key) => this.call("private.dreamQuestions.dismiss", p, key),
       },
       // #1660: present on the structural contract; abmind refuses both for
@@ -648,7 +646,6 @@ export class AbtarsSignedWssClient implements AbmindClientLike {
 const METHOD_IS_MUTATING = new Set([
   "private.instantStore", "private.edit", "private.reclassify",
   "private.merge", "private.cascadeDelete", "private.rebuildFts", "private.recordMessage",
-  "private.dreamQuestions.markAsked",
   "private.dreamQuestions.dismiss", "sleep.start", "sleep.resume", "sleep.cancel",
   "sleep.runtime.open", "sleep.runtime.complete", "sleep.runtime.fail", "sleep.runtime.close",
 ]);

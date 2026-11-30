@@ -355,34 +355,16 @@ export class Spin {
 
   private _greetingSent = false;
   private _greetingAdapter: { injectMessage: (msg: any) => void } | null = null;
-  /** #1515: bounded immutable question attached to the automatic boot
-   *  greeting only. Set before registerMasterSession(); never touched by
-   *  /session new, transport resets, or generic greetSession calls. */
-  private _bootGreetingQuestion: import("../types/platform.js").BootGreetingQuestion | null = null;
-
-  /**
-   * #1515: install at most one question for the automatic boot greeting.
-   * Preloaded in phase-pipeline-deps BEFORE registerMasterSession() so either
-   * registration or the later setGreetingAdapter() can fire the greeting with
-   * the question attached. Null clears the pending question.
-   */
-  setBootGreetingQuestion(question: import("../types/platform.js").BootGreetingQuestion | null): void {
-    this._bootGreetingQuestion = question
-      ? { id: question.id, text: question.text }
-      : null;
-  }
 
   /**
    * Re-arm the automatic boot greeting for a bridge (re)start. The Spin
    * singleton outlives in-process restarts (main.ts loop), so without this
-   * the stale sent-flag — and possibly a stale preloaded question — would
-   * silently suppress every greeting after the first boot. Called once per
-   * startBridge before the boot graph; the pipelineDeps phase preloads a
-   * fresh question afterwards. Never touches sessions or transports.
+   * the stale sent-flag would silently suppress every greeting after the
+   * first boot. Called once per startBridge before the boot graph. Never
+   * touches sessions or transports.
    */
   resetBootGreeting(): void {
     this._greetingSent = false;
-    this._bootGreetingQuestion = null;
   }
 
   registerMasterSession(opts: { userId: string; chatId: number; platform: string; transport: IKiroTransport }): void {
@@ -438,16 +420,7 @@ export class Spin {
     this._greetingSent = true;
     const { userId, chatId, platform } = this._masterOpts;
     const session = this.getActiveSession(userId, platform);
-    // #1515: ONLY the automatic boot path passes the preloaded question.
-    // Direct greetSession calls (/session new, transport resets) never carry
-    // it, so they neither attach nor consume one.
-    const dreamQuestion = this._bootGreetingQuestion
-      ? { id: this._bootGreetingQuestion.id, text: this._bootGreetingQuestion.text }
-      : undefined;
-    // The closure created by greetSession owns the immutable retry copy. Do
-    // not retain the pending question on Spin after the first boot injection.
-    this._bootGreetingQuestion = null;
-    this.greetSession(session, chatId, userId, undefined, dreamQuestion, true);
+    this.greetSession(session, chatId, userId, undefined, true);
   }
 
   /** Inject a greeting into an interactive session (A/C only). */
@@ -456,7 +429,6 @@ export class Spin {
     chatId: number,
     userId: string,
     adapter?: { injectMessage: (msg: any) => void },
-    dreamQuestion?: { id: string; text: string },
     boot = false,
   ): void {
     const type = sessionType(session);
@@ -467,19 +439,11 @@ export class Spin {
     const a = adapter ?? this._greetingAdapter;
     if (!a) return;
 
-    // #1515: the automatic boot greeting carries the trusted question
-    // metadata; retries reuse the same bounded immutable copy.
-    const bootQuestion = dreamQuestion ? { id: dreamQuestion.id, text: dreamQuestion.text } : undefined;
-
     let attempt = 0;
     const inject = (): void => {
       attempt++;
-      const internal = bootQuestion
-        ? ({ kind: "boot_greeting", dreamQuestion: bootQuestion } as InternalBootMetadata)
-        : undefined;
-      if (internal) {
-        Object.defineProperty(internal, BOOT_GREETING_TOKEN, { value: true, enumerable: false });
-      }
+      const internal = { kind: "boot_greeting" } as InternalBootMetadata;
+      Object.defineProperty(internal, BOOT_GREETING_TOKEN, { value: true, enumerable: false });
       a.injectMessage({
         platform: session.platform,
         channelId: String(chatId),
