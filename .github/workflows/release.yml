@@ -16,13 +16,18 @@ jobs:
           registry-url: https://registry.npmjs.org
           cache: 'npm'
 
+      - name: Read version
+        id: version
+        run: echo "value=$(node -p 'require("./package.json").version')" >> "$GITHUB_OUTPUT"
+
       - name: Check version availability
         id: version-check
+        env:
+          VERSION: ${{ steps.version.outputs.value }}
         run: |
-          VERSION=$(node -e "console.log(require('./package.json').version)")
           if npm view "abtars@${VERSION}" version >/dev/null 2>&1; then
             echo "already=true" >> "$GITHUB_OUTPUT"
-            echo "Version ${VERSION} already published - skipping"
+            echo "Version ${VERSION} already published - skipping npm publish"
           else
             echo "already=false" >> "$GITHUB_OUTPUT"
             echo "Version ${VERSION} not published yet - proceeding"
@@ -38,31 +43,57 @@ jobs:
 
       - name: Publish to npm (latest)
         if: steps.version-check.outputs.already == 'false'
-        run: npm publish
         env:
           NODE_AUTH_TOKEN: ${{ secrets.NPM_TOKEN }}
+        run: |
+          set +e
+          OUTPUT=$(npm publish 2>&1)
+          STATUS=$?
+          set -e
+          echo "$OUTPUT"
+          if [ "$STATUS" -ne 0 ]; then
+            if echo "$OUTPUT" | grep -qiE "EPUBLISHCONFLICT|E409|cannot publish over|previously published|already exists"; then
+              echo "Version was published by another run - continuing to the tap update"
+            else
+              exit "$STATUS"
+            fi
+          fi
 
       - name: Update Homebrew tap
-        if: steps.version-check.outputs.already == 'false'
         env:
           HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+          VERSION: ${{ steps.version.outputs.value }}
         run: |
-          VERSION=$(node -e "console.log(require('./package.json').version)")
           URL="https://registry.npmjs.org/abtars/-/abtars-${VERSION}.tgz"
-          # Wait for npm to propagate
-          sleep 10
-          SHA=$(curl -sL "$URL" | shasum -a 256 | cut -d' ' -f1)
-          echo "version=$VERSION url=$URL sha=$SHA"
-          # Clone tap, update formula, push
+          TARBALL="$(mktemp)"
+          for attempt in $(seq 1 60); do
+            if curl -fsSL "$URL" -o "$TARBALL" && tar -tzf "$TARBALL" >/dev/null 2>&1; then
+              break
+            fi
+            if [ "$attempt" -eq 60 ]; then
+              echo "Tarball never became available: $URL"
+              exit 1
+            fi
+            echo "Waiting for abtars@${VERSION} on npm (attempt ${attempt}/60)..."
+            sleep 15
+          done
+          SHA=$(shasum -a 256 "$TARBALL" | cut -d' ' -f1)
+          echo "version=${VERSION} url=${URL} sha=${SHA}"
+
           git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/aksika/homebrew-tap.git" /tmp/tap
           cd /tmp/tap
-          sed -i "s|url \".*\"|url \"${URL}\"|" Formula/abtars.rb
-          sed -i "s|sha256 \".*\"|sha256 \"${SHA}\"|" Formula/abtars.rb
+          sed -i -E "s|(url \").*(\")|\1${URL}\2|" Formula/abtars.rb
+          sed -i -E "s|(sha256 \").*(\")|\1${SHA}\2|" Formula/abtars.rb
+          sed -i -E 's|depends_on "node(@[0-9]+)?"|depends_on "node"|' Formula/abtars.rb
           git config user.name "aksika"
           git config user.email "aksika@gmail.com"
           git add Formula/abtars.rb
-          git commit -m "abtars ${VERSION}" || echo "no change"
-          git push
+          if git diff --cached --quiet; then
+            echo "Tap already at abtars ${VERSION}"
+          else
+            git commit -m "abtars ${VERSION}"
+            git push
+          fi
 
   verify-install:
     needs: publish
