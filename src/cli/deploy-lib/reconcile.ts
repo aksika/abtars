@@ -76,12 +76,32 @@ export function reconcile(templatesSrc: string, home: string): void {
   // --- Default pi delegation workspace (#1829) ---
   ensureDefaultPiWorkspace(home, seededPiExecutor);
 
+  // --- #1975: sleep timing is abmind's standing lease; remove the retired
+  // scheduler task from an existing user tasks file.
+  removeRetiredSleepCycle(home);
+
   // --- Legacy cleanup (remove old paths, idempotent) ---
   for (const rel of LEGACY_CLEANUP) {
     const p = join(home, rel);
     if (!existsSync(p)) continue;
     rmSync(p, { recursive: true, force: true });
     logInfo(TAG, `Removed legacy: ${rel}`);
+  }
+}
+
+/** Remove the retired sleep-cycle task from the user's tasks file. */
+function removeRetiredSleepCycle(home: string): void {
+  const tasksPath = join(home, "tasks", "tasks.json");
+  if (!existsSync(tasksPath)) return;
+  try {
+    const raw = JSON.parse(readFileSync(tasksPath, "utf-8")) as unknown;
+    if (!Array.isArray(raw)) return;
+    const kept = raw.filter(entry => !(typeof entry === "object" && entry !== null && (entry as { id?: unknown }).id === "sleep-cycle"));
+    if (kept.length === raw.length) return;
+    writeFileSync(tasksPath, JSON.stringify(kept, null, 2), "utf-8");
+    logInfo(TAG, "Removed retired sleep-cycle task");
+  } catch (err) {
+    logInfo(TAG, `tasks.json unreadable — skipping sleep-cycle cleanup: ${err instanceof Error ? err.message : String(err)}`);
   }
 }
 

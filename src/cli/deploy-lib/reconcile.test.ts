@@ -82,11 +82,12 @@ describe("#1321 reconcile sleep-cycle from template", () => {
     expect(result).toBe(modified);
   });
 
-  it("does not seed the retired sleep-cycle task", () => {
+  it("removes the retired sleep-cycle task and does not seed it again", () => {
     seedTemplate();
     mkdirSync(join(HOME, "tasks"), { recursive: true });
     writeFileSync(tasksPath(), JSON.stringify([
       { id: "morning-greeting", type: "task", executor: "agent", schedule: "0 9 * * *", message: "hi", chatId: 1, fired: false, createdAt: 0 },
+      { id: "sleep-cycle", type: "task", executor: "system", action: "sleep-cycle", schedule: "0 2 * * *", paused: false, fired: false, createdAt: 0 },
     ]), "utf-8");
 
     reconcile(join(HOME, "templates"), HOME);
