@@ -123,7 +123,7 @@ function definitionToAgentTool(descriptor: PortToolDescriptor, context: PiCoreTo
     name: descriptor.name,
     description: descriptor.description,
     label: descriptor.name,
-    parameters: parameters as import("typebox").TSchema,
+    parameters,
     executionMode: "sequential",
 
     async execute(

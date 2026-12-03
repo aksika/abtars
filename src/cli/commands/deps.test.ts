@@ -177,7 +177,7 @@ describe("resolveGroupActions", () => {
 // ── resolvePiUpdateAction (#1572) ─────────────────────────────────────────────
 
 describe("resolvePiUpdateAction (#1572)", () => {
-  const EXPECTED_SPEC = "@earendil-works/pi-coding-agent@~1.3.0";
+  const EXPECTED_SPEC = "@earendil-works/pi-coding-agent@~1.7.0";
   const REMEDIATION = "reinstall with: abtars deps install pi";
 
   it.each([
@@ -239,7 +239,7 @@ describe("resolvePiUpdateAction (#1572)", () => {
 
   it("refuse messages for above-pin carry the downgrade command", async () => {
     const { resolvePiUpdateAction } = await import("./deps.js");
-    const decision = resolvePiUpdateAction({ state: "above-pin", version: "1.4.0" }, false);
+    const decision = resolvePiUpdateAction({ state: "above-pin", version: "1.8.0" }, false);
     expect(decision.kind).toBe("refuse");
     if (decision.kind === "refuse") {
       expect(decision.message).toContain(`npm i -g '${EXPECTED_SPEC}'`);

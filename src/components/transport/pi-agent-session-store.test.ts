@@ -170,7 +170,7 @@ describe("PiAgentSessionStore (#1940)", () => {
     });
     expect(session).toBe(sessions[0]);
     expect(factory.SessionManager.inMemory).toHaveBeenCalled();
-    expect(factory.SettingsManager.inMemory).toHaveBeenCalled();
+    expect(factory.SettingsManager.inMemory).toHaveBeenCalledWith({ cacheWarming: "off" });
     expect(factory.ModelRuntime.create).toHaveBeenCalledWith(
       expect.objectContaining({ refreshOnCreate: false, allowModelNetwork: false }),
     );

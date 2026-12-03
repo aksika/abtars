@@ -70,7 +70,8 @@ export interface PiAgentSessionFactory {
     inMemory(cwd?: string): unknown;
   };
   SettingsManager: {
-    inMemory(): unknown;
+    /** 1.7 accepts in-memory settings (used to disable cache warming). */
+    inMemory(settings?: Record<string, unknown>): unknown;
   };
   ModelRuntime: {
     create(options?: Record<string, unknown>): Promise<PiModelRuntimeLike>;
@@ -450,7 +451,9 @@ export class PiAgentSessionStore {
     const runtime = await this.runtimeOrThrow(factory);
     const model = this.modelForCandidate(runtime, init.candidate);
     const sessionManager = factory.SessionManager.inMemory(this.cwd);
-    const settingsManager = factory.SettingsManager.inMemory();
+    // Pi 1.7 enables idle cache warming by default. abtars bills per request,
+    // and 1.3 sent none, so every session keeps the 1.3 billing behavior.
+    const settingsManager = factory.SettingsManager.inMemory({ cacheWarming: "off" });
     const placeholder: LivePiAgentSession = {
       sessionKey,
       session: null as unknown as PiAgentSessionLike,
