@@ -83,6 +83,27 @@ describe("createSleepHandle — client-backed lifecycle (#1381)", () => {
     expect(client.sleep.start).toHaveBeenCalledWith("scheduled", "normal", undefined);
   });
 
+  it("#1975: an already_open runtime lease is served elsewhere, not a failure", async () => {
+    const client = makeFakeClient();
+    client.sleep.runtime.open.mockResolvedValue({ status: "already_open" });
+
+    const handle = createSleepHandle({
+      client, memoryEnabled: true, onComplete: vi.fn(),
+      sessionManager: { spin: vi.fn() },
+      bufferSystemEvent: vi.fn(),
+      bufferAgentNotice: vi.fn(),
+    });
+
+    const started = handle.startScheduled();
+    expect(started.status).toBe("accepted");
+    const admission = await (started as { admission: Promise<unknown> }).admission;
+    expect(admission).toMatchObject({ status: "rejected", code: "served_elsewhere" });
+    const outcome = await (started as { completion: Promise<{ status: string }> }).completion;
+
+    expect(outcome.status).toBe("no_work");
+    expect(client.sleep.start).not.toHaveBeenCalled();
+  });
+
   it("calls client.sleep.start with manual mode on /sleep now", async () => {
     const client = makeFakeClient();
     client.sleep.runtime.open.mockResolvedValue({ status: "ok", leaseId: "lease-2" });
@@ -437,7 +458,7 @@ describe("createSleepHandle — provider lease bootstrap (#1681)", () => {
     expect(onCycleEnd).toHaveBeenCalledTimes(1);
   });
 
-  it("a non-accepted start closes the acquired lease and never runs a cycle", async () => {
+  it("#1975: a start already_running is served elsewhere — lease closed, scheduled run settles no_work", async () => {
     const client = makeFakeClient();
     client.sleep.runtime.open.mockResolvedValue({ status: "ok", leaseId: "lease-1" });
     client.sleep.runtime.close.mockResolvedValue({ status: "ok" });
@@ -451,9 +472,11 @@ describe("createSleepHandle — provider lease bootstrap (#1681)", () => {
       onCycleEnd,
     });
     const started = handle.startScheduled();
+    const admission = await (started as { admission: Promise<unknown> }).admission;
     const outcome = await (started as { completion: Promise<any> }).completion;
 
-    expect(outcome.status).toBe("unknown");
+    expect(admission).toMatchObject({ status: "rejected", code: "served_elsewhere" });
+    expect(outcome.status).toBe("no_work");
     expect(client.sleep.runtime.close).toHaveBeenCalledWith("lease-1");
     expect(client.sleep.runtime.next, "the pump never starts without an accepted run").not.toHaveBeenCalled();
     expect(handle.isActive).toBe(false);

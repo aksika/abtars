@@ -143,6 +143,18 @@ describe("/sleep commands", () => {
     expect(reply).toContain("already running");
   });
 
+  it("#1975: /sleep now reports another harness serving sleep distinctly", async () => {
+    const ctx = makeCtx({
+      startSleep: vi.fn().mockReturnValue({
+        status: "accepted",
+        admission: Promise.resolve({ status: "rejected", code: "served_elsewhere", reason: "sleep is already running elsewhere" }),
+      }),
+    });
+    await handleCommand("/sleep now", ctx);
+    const reply = (ctx.reply as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string;
+    expect(reply).toBe("😴 Sleep is already running elsewhere.");
+  });
+
   it("does not claim a cycle started when an accepted handle has no daemon admission", async () => {
     const ctx = makeCtx({ startSleep: vi.fn().mockReturnValue({ status: "accepted" }) });
     await handleCommand("/sleep now", ctx);

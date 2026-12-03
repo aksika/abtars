@@ -108,6 +108,9 @@ export async function handleSleepSub(text: string, ctx: CommandContext): Promise
       } else if (admission.status === "accepted") {
         await ctx.reply("😴 Sleep resume rejected: daemon returned no run ID (invalid_response)");
         logInfo(TAG, "Sleep resume rejected via /sleep resume: daemon returned no run ID");
+      } else if (admission.code === "served_elsewhere") {
+        await ctx.reply("😴 Sleep is already running elsewhere.");
+        logInfo(TAG, "Sleep resume skipped via /sleep resume: another harness is serving sleep");
       } else {
         await ctx.reply(`😴 Sleep resume rejected: ${boundedAdmissionReason(admission.reason, admission.code)} (${admission.code ?? "unknown"})`);
         logInfo(TAG, `Sleep resume rejected via /sleep resume: ${admission.code ?? "unknown"} ${boundedAdmissionReason(admission.reason, admission.code)}`);
@@ -146,6 +149,9 @@ export async function handleSleepSub(text: string, ctx: CommandContext): Promise
       } else if (admission.status === "accepted") {
         await ctx.reply("😴 Sleep start rejected: daemon returned no run ID (invalid_response)");
         logInfo(TAG, "Sleep start rejected via /sleep now: daemon returned no run ID");
+      } else if (admission.code === "served_elsewhere") {
+        await ctx.reply("😴 Sleep is already running elsewhere.");
+        logInfo(TAG, "Sleep start skipped via /sleep now: another harness is serving sleep");
       } else {
         await ctx.reply(`😴 Sleep start rejected: ${boundedAdmissionReason(admission.reason, admission.code)} (${admission.code ?? "unknown"})`);
         logInfo(TAG, `Sleep start rejected via /sleep now: ${admission.code ?? "unknown"} ${boundedAdmissionReason(admission.reason, admission.code)}`);

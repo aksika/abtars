@@ -58,6 +58,11 @@ function registerSleepCycleDispatcher(ctx: BootCtx): void {
       return { status: "failed" as const, error: "sleep admission failed: invalid_response" };
     }
     if (admission.status !== "accepted") {
+      // #1975 M1: another harness serves sleep on the same daemon. The
+      // scheduled run has nothing to do; this is a normal noop, not failure.
+      if (admission.code === "served_elsewhere") {
+        return { status: "noop" as const, detail: admission.reason };
+      }
       return { status: "failed" as const, error: `sleep admission rejected: ${admission.reason} (${admission.code})` };
     }
     if (!admission.runId) {

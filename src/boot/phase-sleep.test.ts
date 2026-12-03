@@ -288,6 +288,34 @@ describe("phaseSleep — #1429 precedence and construction", () => {
     );
     expect(result).toEqual({ status: "failed", error: "sleep admission rejected: No resumable run found (not_found)" });
   });
+
+  it("#1975: another harness serving sleep settles the scheduled run as noop", async () => {
+    mockCreateSleepHandle.mockImplementationOnce(() => ({
+      isActive: false,
+      progress: null,
+      startScheduled: vi.fn(() => ({
+        status: "accepted" as const,
+        admission: Promise.resolve({ status: "rejected" as const, code: "served_elsewhere" as const, reason: "sleep is already running elsewhere" }),
+        completion: new Promise<SleepCycleOutcome>(() => {}),
+      })),
+      startManual: vi.fn(acceptedStart),
+    }));
+    const ctx = createBootCtx({
+      memoryConfig: { memoryEnabled: true, memoryDir: "/tmp" } as any,
+      client: makeFakeClient(),
+      sendSystemMessage: vi.fn(),
+      sessionManager: { spin: vi.fn(), allocateDreamySession: vi.fn() } as any,
+    });
+    const { phaseSleep } = await import("./phase-sleep.js");
+    await phaseSleep(ctx);
+
+    const registry = (await import("../components/tasks/system-task-registry.js")).getSystemTaskRegistry();
+    const result = await registry.dispatch(
+      { id: "sleep-cycle", kind: "system", action: "sleep-cycle", schedule: "0 2 * * *", enabled: true, priority: "medium", delivery: "silent" },
+      { progress: vi.fn(), signal: new AbortController().signal },
+    );
+    expect(result).toEqual({ status: "noop", detail: "sleep is already running elsewhere" });
+  });
 });
 
 describe("#1706 late composition", () => {

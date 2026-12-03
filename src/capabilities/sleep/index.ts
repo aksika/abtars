@@ -190,6 +190,8 @@ export type SleepAdmissionCode =
   | "not_found"
   | "not_resumable"
   | "already_running"
+  /** Another harness holds the daemon's sleep lease or run (#1975 M1). */
+  | "served_elsewhere"
   | "unavailable"
   | "invalid_response";
 
@@ -821,6 +823,16 @@ export function createSleepHandle(opts: SleepOpts): SleepHandle {
       let leaseHandedToPump = false;
       try {
         const opened = await client.sleep.runtime.open("abtars", undefined, { proposalOnly: true });
+        // #1975 M1: the daemon lease is held by another harness. This is a
+        // normal coexistence outcome, not a failure: scheduled runs settle as
+        // no_work (the phase dispatcher reports noop) and manual runs tell the
+        // user sleep is running elsewhere.
+        if (opened.status === "already_open") {
+          const reason = "sleep is already running elsewhere";
+          settleAdmission({ status: "rejected", code: "served_elsewhere", reason });
+          finishBeforeRun("no_work", reason);
+          return;
+        }
         if (opened.status !== "ok" || !opened.leaseId) {
           const reason = `runtime open failed: ${opened.status}`;
           settleAdmission({ status: "rejected", code: "runtime_open_failed", reason });
@@ -846,6 +858,16 @@ export function createSleepHandle(opts: SleepOpts): SleepHandle {
           : await client.sleep.start(mode, level, fresh);
 
         const validRunId = typeof result.runId === "string" && result.runId.length > 0 && result.runId.length <= 128;
+        if (result.status === "already_running") {
+          // #1975 M1: another harness already owns the daemon's active run.
+          // Close the lease we just opened and report coexistence, not error.
+          await closeOwnedLease(leaseId);
+          leaseId = undefined;
+          const reason = "sleep is already running elsewhere";
+          settleAdmission({ status: "rejected", code: "served_elsewhere", reason });
+          finishBeforeRun("no_work", reason);
+          return;
+        }
         if (result.status !== "accepted" || !validRunId) {
           const code = result.status === "accepted" && !validRunId ? "invalid_response" : mapRejectionCode(result.status);
           const reason = boundedAdmissionReason(result.reason ?? `sleep not accepted: ${result.status}`);
