@@ -30,12 +30,12 @@ import {
 // ── Existing version-floor tests (unchanged) ─────────────────────────────────
 
 describe("#1243 abmind version floor", () => {
-  it("ABMIND_MIN is 0.2.7 (#1353 host-neutral sleep contract)", () => {
-    expect(ABMIND_MIN).toEqual([0, 2, 7]);
+  it("ABMIND_MIN is 0.3.5 (#1975 Pi extension surface)", () => {
+    expect(ABMIND_MIN).toEqual([0, 3, 5]);
   });
 
   it("parseSemver reads leading major.minor.patch, ignores pre-release/build", () => {
-    expect(parseSemver("0.3.0")).toEqual([0, 3, 0]);
+    expect(parseSemver("0.3.5")).toEqual([0, 3, 5]);
     expect(parseSemver("0.3.0-alpha.0")).toEqual([0, 3, 0]);
     expect(parseSemver("1.2.3-rc.1+build.5")).toEqual([1, 2, 3]);
     expect(parseSemver("not-a-version")).toBeNull();
@@ -43,18 +43,16 @@ describe("#1243 abmind version floor", () => {
   });
 
   it("isSupportedVersion accepts the floor and above", () => {
-    expect(isSupportedVersion("0.2.7")).toBe(true);
-    expect(isSupportedVersion("0.2.7-alpha.1")).toBe(true);
-    expect(isSupportedVersion("0.3.0")).toBe(true);
-    expect(isSupportedVersion("0.3.0-alpha.0")).toBe(true);
-    expect(isSupportedVersion("0.3.1")).toBe(true);
+    expect(isSupportedVersion("0.3.5")).toBe(true);
+    expect(isSupportedVersion("0.3.5-alpha.1")).toBe(true);
+    expect(isSupportedVersion("0.3.6")).toBe(true);
     expect(isSupportedVersion("0.10.0")).toBe(true);
     expect(isSupportedVersion("1.0.0")).toBe(true);
   });
 
   it("isSupportedVersion rejects below-floor, ancient, and unparseable abmind", () => {
-    expect(isSupportedVersion("0.2.5-alpha.0")).toBe(false);
-    expect(isSupportedVersion("0.2.4")).toBe(false);
+    expect(isSupportedVersion("0.3.4")).toBe(false);
+    expect(isSupportedVersion("0.2.7")).toBe(false);
     expect(isSupportedVersion("garbage")).toBe(false);
     expect(isSupportedVersion("")).toBe(false);
   });
@@ -69,8 +67,8 @@ describe("discovery helpers", () => {
 
   it("readVersion reads version from package.json", () => {
     const pkg = join(tmp, "package.json");
-    writeFileSync(pkg, JSON.stringify({ version: "0.3.0-alpha.4" }));
-    expect(readVersion(pkg)).toBe("0.3.0-alpha.4");
+    writeFileSync(pkg, JSON.stringify({ version: "0.3.5-alpha.4" }));
+    expect(readVersion(pkg)).toBe("0.3.5-alpha.4");
   });
 
   it("readVersion returns null for missing file", () => {
@@ -90,14 +88,14 @@ describe("discovery helpers", () => {
   it("resolveEntry uses main from package.json", () => {
     const dir = tmp;
     const pkg = join(dir, "package.json");
-    writeFileSync(pkg, JSON.stringify({ main: "dist/src/index.js", version: "0.3.0" }));
+    writeFileSync(pkg, JSON.stringify({ main: "dist/src/index.js", version: "0.3.5" }));
     expect(resolveEntry(dir, pkg)).toBe(join(dir, "dist", "src", "index.js"));
   });
 
   it("resolveEntry falls back to dist/src/index.js when main is absent", () => {
     const dir = tmp;
     const pkg = join(dir, "package.json");
-    writeFileSync(pkg, JSON.stringify({ version: "0.3.0" }));
+    writeFileSync(pkg, JSON.stringify({ version: "0.3.5" }));
     expect(resolveEntry(dir, pkg)).toBe(join(dir, "dist", "src", "index.js"));
   });
 
@@ -173,7 +171,7 @@ describe("loadAbmind() — ABMIND_PATH strategy (universal resolution test)", ()
   });
 
   it("resolves abmind from ABMIND_PATH even when bundle ancestor-walk would fail (#1286 core)", async () => {
-    buildFakeAbmind(tmp, "0.3.0");
+    buildFakeAbmind(tmp, "0.3.5");
     process.env["ABMIND_PATH"] = tmp;
     // ABMIND_PATH bypasses ancestor-walk — this is the universal resolution guarantee
     const mod = await loadAbmind();
@@ -227,11 +225,11 @@ describe("loadAbmind() — ABMIND_PATH strategy (universal resolution test)", ()
     // Strategy that has valid package.json but a broken entry point (empty/invalid JS)
     const bad = join(tmp, "bad-abmind");
     mkdirSync(join(bad, "dist", "src"), { recursive: true });
-    writeFileSync(join(bad, "package.json"), JSON.stringify({ name: "abmind", version: "0.3.0", main: "dist/src/index.js" }));
+    writeFileSync(join(bad, "package.json"), JSON.stringify({ name: "abmind", version: "0.3.5", main: "dist/src/index.js" }));
     writeFileSync(join(bad, "dist", "src", "index.js"), "THIS IS NOT VALID JS ===");
 
     const good = join(tmp, "good-abmind");
-    buildFakeAbmind(good, "0.3.1");
+    buildFakeAbmind(good, "0.3.6");
 
     // First strategy → bad (import fails). Second strategy → good.
     // Simulate by calling strategies directly rather than going through loadAbmind()
@@ -252,7 +250,7 @@ describe("loadAbmind() — ABMIND_PATH strategy (universal resolution test)", ()
   });
 
   it("is idempotent — calling loadAbmind() twice returns the same cached module", async () => {
-    buildFakeAbmind(tmp, "0.3.0");
+    buildFakeAbmind(tmp, "0.3.5");
     process.env["ABMIND_PATH"] = tmp;
     const mod1 = await loadAbmind();
     const mod2 = await loadAbmind();
@@ -260,13 +258,13 @@ describe("loadAbmind() — ABMIND_PATH strategy (universal resolution test)", ()
   });
 
   it("resetAbmindCache() allows re-resolution", async () => {
-    buildFakeAbmind(tmp, "0.3.0");
+    buildFakeAbmind(tmp, "0.3.5");
     process.env["ABMIND_PATH"] = tmp;
     const mod1 = await loadAbmind();
     expect(mod1).not.toBeNull();
     resetAbmindCache();
     // Change the package to a different version
-    writeFileSync(join(tmp, "package.json"), JSON.stringify({ name: "abmind", version: "0.3.1", main: "dist/src/index.js" }));
+    writeFileSync(join(tmp, "package.json"), JSON.stringify({ name: "abmind", version: "0.3.6", main: "dist/src/index.js" }));
     const mod2 = await loadAbmind();
     expect(mod2).not.toBeNull();
     // Loaded fresh (different version read)
@@ -283,7 +281,7 @@ describe("loadAbmind() — npm-absent safety (releases-src fallback)", () => {
     const tmp2 = join(tmpdir(), `abmind-npmabsent-${Date.now()}-${process.pid}`);
     mkdirSync(tmp2, { recursive: true });
     try {
-      buildFakeAbmind(tmp2, "0.3.2");
+      buildFakeAbmind(tmp2, "0.3.6");
       const origEnv = process.env["ABMIND_PATH"];
       process.env["ABMIND_PATH"] = tmp2;
       const mod = await loadAbmind();

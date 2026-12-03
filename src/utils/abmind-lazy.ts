@@ -31,13 +31,12 @@ type AbmindModule = typeof import("abmind");
  * (abmind SUPPORTED-SURFACE.md, #1243). Below this → memory disabled loudly.
  * Bump only when abtars starts relying on newer surface.
  *
- * 0.2.7 (#1353): host-neutral sleep contract — SleepCompletionRequest,
- * SleepRunOptions, SleepRunResult, SleepEvent. abtars' sleep capability
- * (src/capabilities/sleep/index.ts) requires this surface; an abmind below
- * this floor does not export it and sleep would fail at runtime rather than
- * at this boot-time check.
+ * 0.3.5 (#1975): the Pi extension surface. abtars' Main and coding sessions
+ * run their memory hooks through `createAbmindPiExtension`; an older daemon
+ * has no extension and would silently lose automatic memory, so it is below
+ * the supported floor.
  */
-export const ABMIND_MIN: readonly [number, number, number] = [0, 2, 7];
+export const ABMIND_MIN: readonly [number, number, number] = [0, 3, 5];
 
 let _mod: AbmindModule | null = null;
 let _loaded = false;
