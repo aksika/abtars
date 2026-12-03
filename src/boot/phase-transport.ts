@@ -10,6 +10,7 @@ import { getEnv } from "../components/env-schema.js";
  */
 
 import { execSync } from "node:child_process";
+import { statSync, realpathSync } from "node:fs";
 import { TmuxClient } from "../components/transport/tmux-client.js";
 import { createAgentTransport } from "../components/agent-registry.js";
 import { logDebug, logInfo, logWarn, logError } from "../components/logger.js";
@@ -17,6 +18,8 @@ import { loadUsers } from "../components/user-registry.js";
 import { updateCtxStart } from "./ctx-start.js";
 import { resolvePiInstallation } from "../components/pi-installation.js";
 import { formatPiPinWarning } from "../config/pi-compatibility.js";
+import { abtarsHome } from "../paths.js";
+import { PROPOSAL_ONLY_TOOLS } from "../capabilities/sleep/index.js";
 import type { BootCtx, PhaseResult } from "./context.js";
 import type { IKiroTransport } from "../components/transport/kiro-transport.js";
 
@@ -47,6 +50,36 @@ export async function phaseTransport(ctx: BootCtx): Promise<PhaseResult> {
     for (const user of reg.users) updateCtxStart(memoryConfig.memoryDir, user.userId, ctx.startedAt);
   }
   return "ran";
+}
+
+/**
+ * #1975: abtars' model runner for sleep completions served by the abmind Pi
+ * extension. abmind decides when to call this; abtars only supplies the
+ * Dreamy turn and its execution scope.
+ */
+function createExtensionSleepRunner(ctx: BootCtx): import("../components/transport/pi-core-transport.js").PiCoreTransportOptions["sleepRunner"] {
+  return async (request) => {
+    const timeoutMs = request.deadline - Date.now();
+    if (timeoutMs <= 0) throw new Error("sleep completion deadline already elapsed");
+    const home = abtarsHome();
+    if (!statSync(home).isDirectory()) throw new Error(`abtars home is not a directory: ${home}`);
+    const executionScope = { cwd: realpathSync(home), env: Object.freeze({ WORKSPACE: realpathSync(home) }) };
+    const result = await ctx.sessionManager.spin({
+      type: "D",
+      prompt: request.prompt,
+      timeoutMs,
+      deadlineAt: request.deadline,
+      providerInactivityTimeoutMs: timeoutMs,
+      candidatePolicy: "configured-only",
+      settlementOwner: "spin",
+      await: true,
+      executionOrigin: "sleep",
+      executionScope,
+      ...(request.proposalOnly ? { tools: PROPOSAL_ONLY_TOOLS } : {}),
+    });
+    if (result.result === undefined) throw new Error("sleep completion settled without a semantic result");
+    return result.outcome === "text" ? result.result : { text: "", outcome: result.outcome };
+  };
 }
 
 /**
@@ -253,6 +286,8 @@ export async function buildTransport(ctx: BootCtx): Promise<PhaseResult> {
       // candidate serves every turn, so maxFallbackToolRounds is inert.
       // #1552: late-bound memory-tool deps holder — same composition point.
       memoryToolDeps: ctx.memoryToolDependencies,
+      // #1975: the abmind Pi extension's sleep completions use abtars' model.
+      sleepRunner: createExtensionSleepRunner(ctx),
     });
     logInfo("main", `🔌 PiCore transport (${resolved.providerName}, model=${resolved.model})`);
     // #1572: the api route loads Pi into the abtars process — warn once when it

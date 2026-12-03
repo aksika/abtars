@@ -59,6 +59,9 @@ export interface PiCoreTransportOptions {
    * small bound.
    */
   interruptIdleTimeoutMs?: number;
+  /** #1975: abtars' model runner for sleep completions served by the abmind
+   *  Pi extension. Absent leaves sleep unserved in this process. */
+  sleepRunner?: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["sleepRunner"];
 }
 
 let executionSeq = 0;
@@ -105,6 +108,7 @@ export class PiCoreTransport implements IKiroTransport {
 
   /** #1552: late-bound memory-tool dependencies; read per execution. */
   private _memoryToolDeps: import("../memory-store-quota.js").MemoryToolDependenciesHolder;
+  private sleepRunner?: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["sleepRunner"];
   private _toolCallsSucceeded = 0;
   private _lastResponse = "";
   private _intermediateText = "";
@@ -142,6 +146,7 @@ export class PiCoreTransport implements IKiroTransport {
     this.maxPromptRounds = opts.maxPromptRounds;
     this.sessionFactoryLoader = opts.sessionFactoryLoader;
     this.interruptIdleTimeoutMs = opts.interruptIdleTimeoutMs ?? 5000;
+    this.sleepRunner = opts.sleepRunner;
     // #1619: baseline from the configured candidate's effort-style config; a
     // transport without one starts at Pi's truthful headless baseline.
     const primary = opts.candidate;
@@ -201,23 +206,16 @@ export class PiCoreTransport implements IKiroTransport {
   }
 
   /**
-   * #1940 R3: the role system prompt, fetched once when a Pi session is
-   * created. Main (A) gets its complete SOUL bundle from abmind (soul,
-   * profile, notes, memory tools, core facts) — it stays the session system
-   * prompt through Pi compaction. Without ready memory Main gets the minimal
-   * bundle; with ready memory a failed fetch fails session creation visibly.
-   * Every other role keeps the prompt installed for its type.
+   * #1940 R3 / #1975: the host role prompt for a new Pi session. Main gets
+   * abtars-owned parts (skills, users, time); the abmind Pi extension adds
+   * the persona. Coding and other roles keep the prompt installed for their
+   * type. Memory is never fetched into the system prompt here.
    */
   private async systemPromptForNewSession(type: import("../spin-types.js").SessionType | undefined): Promise<string> {
     if (type !== "A") return this.config.systemPrompt;
-    const { buildSoulBundle, fetchMainSoulBundle } = await import("../soul-bundle.js");
-    const runtime = this._memoryToolDeps.current?.runtime;
-    if (!runtime || runtime.state !== "ready") return buildSoulBundle("A", null) ?? "";
-    // Main's bundle is the owner's (master) bundle, as at boot.
-    const { loadUsers } = await import("../user-registry.js");
-    const principal = loadUsers().users.find((u) => u.role === "master")?.userId ?? "master";
-    const bundle = await fetchMainSoulBundle(runtime, principal);
-    return buildSoulBundle("A", bundle, "system-prompt") ?? "";
+    const { buildMainHostBundle } = await import("../soul-bundle.js");
+    const memoryAvailable = this._memoryToolDeps.current?.runtime?.state === "ready";
+    return buildMainHostBundle(memoryAvailable);
   }
 
   /** #1940: whether this transport holds a live Pi session for the key; a
@@ -240,6 +238,7 @@ export class PiCoreTransport implements IKiroTransport {
     if (!this.agentSessions) {
       this.agentSessions = new PiAgentSessionStore({
         ...(this.sessionFactoryLoader !== undefined ? { loadFactory: this.sessionFactoryLoader } : {}),
+        ...(this.sleepRunner !== undefined ? { sleepRunner: this.sleepRunner } : {}),
       });
     }
     return this.agentSessions;
@@ -498,6 +497,20 @@ export class PiCoreTransport implements IKiroTransport {
           sandboxPolicy: context?.sandboxPolicy ?? this.sandboxPolicy,
           ...(context?.sessionType !== undefined ? { sessionType: context.sessionType } : {}),
           thinkingLevel: this.requestedEffort,
+          // #1975: only Main and coding sessions load the abmind extension.
+          // Group/guest/skill turns keep the extension but its memory hooks
+          // are session-scoped; the per-turn memory flag gates recall/capture.
+          ...(context?.sessionType === "A" || context?.sessionType === "C"
+            ? {
+                host: {
+                  principalId: context.userId ?? "master",
+                  memory: context.hostTurn?.memory === true,
+                  purpose: context.sessionType === "C" ? "work" as const : "conversation" as const,
+                  origin: "main",
+                  serveSleep: context.sessionType === "A",
+                },
+              }
+            : {}),
         });
       } catch (err) {
         slot.rejectReady(err);
@@ -605,6 +618,9 @@ export class PiCoreTransport implements IKiroTransport {
           toolContext,
           ...(image ? { images: [{ type: "image" as const, mimeType: image.mime, data: image.base64 }] } : {}),
           onEvent: tap,
+          ...(context?.hostTurn !== undefined
+            ? { host: { kind: context.hostTurn.kind, prompt: context.hostTurn.rawText, ...(context.hostTurn.recallObserver !== undefined ? { recallObserver: context.hostTurn.recallObserver } : {}) } }
+            : {}),
         });
         clearDeadline();
         slot.settled = true;

@@ -13,10 +13,7 @@ import { ModelNotFoundError } from "./transport/acp-transport.js";
 import { isProviderExecutionError } from "./transport/provider-failure.js";
 import type { SttConfig } from "./stt.js";
 import { synthesizeSpeech, type TtsConfig } from "./tts.js";
-import { attemptMemoryMutation, logSkippedMemoryMutation } from "./memory-runtime.js";
-import { assistantMessageKey } from "./memory-operation-key.js";
-import { beginAnswerSend, publishAnswerRecord, resolveAnswerSupport, peekToolEvidence, takeToolEvidence } from "./answer-evidence.js";
-
+import { beginAnswerSend, publishAnswerRecord, recordToolEvidence, resolveAnswerSupport, peekToolEvidence, takeToolEvidence } from "./answer-evidence.js";
 /** Retry a send operation on transient network errors. */
 import { retrySend } from "./pipeline/delivery-retry.js";
 
@@ -36,7 +33,6 @@ import { buildPrompt } from "./pipeline/prompt-builder.js";
 import { getEnv } from "./env-schema.js";
 import { sanitizeOutbound } from "./sanitize-outbound.js";
 import { abmind } from "../utils/abmind-lazy.js";
-
 import type { ResolvedHailMary } from "./transport-config.js";
 
 /**
@@ -135,7 +131,7 @@ export interface PipelineDeps extends TransportDeps, MemoryDeps, VoiceDeps {
   requestShutdown?: (code?: number) => void;
   sleepProgress?: () => { percent: number; step: string } | null;
   /** Admit a manual sleep run directly (/sleep now | /sleep resume). #1321. */
-  startSleep?: (opts: { fresh: boolean; resume: boolean }) => import("../capabilities/sleep/index.js").SleepStartResult;
+  startSleep?: (opts: { fresh: boolean; resume: boolean }) => Promise<import("../capabilities/sleep/index.js").SleepStartResult>;
   loadedCapabilities?: string[];
   selfHealerTask?: import("../types/index.js").HeartbeatTask | null;
   hailMary?: (ResolvedHailMary & { apiKey?: string }) | null;
@@ -331,7 +327,7 @@ export async function handleInboundMessage(
     };
     const piRoute = routeTransport.piAgentSessionRoute === true;
     const { prompt: builtPrompt, imageContent, recalledHits, currentTurn } = await buildPrompt(msg, text, {
-      memoryRuntime: deps.memoryRuntime, memoryConfig, sessionManager: deps.sessionManager, conversationBuffer, contextPercent: ctxPct, maxContext: deps.maxContext,
+      sessionManager: deps.sessionManager, conversationBuffer, maxContext: deps.maxContext,
       isAcp: transport.getRuntimeStatus?.().route === "acp",
       piRoute,
       ...(piRoute ? { piSessionLive: routeTransport.hasLiveSession?.(activeSessionId) ?? false } : {}),
@@ -435,6 +431,26 @@ export async function handleInboundMessage(
     const directContextTurn = currentTurn
       ? { rawUserText: currentTurn.rawText, volatileBlocks: currentTurn.volatileContext }
       : undefined;
+    const hostSessionType = sessionType(effectiveSession);
+    const hostTurnKind: "user" | "scheduled" | "synthetic" =
+      isTrustedScheduledAnnouncement(msg.internal) ? "scheduled"
+        : isSyntheticTurnText(text) ? "synthetic"
+          : "user";
+    // #1975: group, guest and skill-isolated turns keep today's no-memory
+    // behavior. The Pi extension owns recall/capture when this is true.
+    const hostTurnMemory = deps.memoryConfig.memoryEnabled
+      && !msg.isGroup
+      && registry.byUserId.get(userId)?.role !== "guest"
+      && hostSessionType !== "K";
+    let observedRecall: import("./abmind-client-contract.js").OwnedRecallPacketLike | null = null;
+    const hostTurn = {
+      kind: hostTurnKind,
+      rawText: currentTurn?.rawText ?? text,
+      memory: hostTurnMemory,
+      recallObserver: (packet: import("./abmind-client-contract.js").OwnedRecallPacketLike): void => {
+        observedRecall = packet;
+      },
+    };
 
     // Per-tool-call progress — show tool name + elapsed time
     let lastToolNotifyAt = 0;
@@ -566,10 +582,21 @@ export async function handleInboundMessage(
       imageContent,
       userId,
       directContextTurn,
+      hostTurn,
       settlementOwner: "spin",
       await: true,
     }).then(r => {
       evidenceExecutionId = r.executionId;
+      if (observedRecall !== null) {
+        const mod = abmind() as unknown as { ownedRefKey?: (ref: unknown) => string } | null;
+        const refs = mod?.ownedRefKey
+          ? observedRecall.items
+              .map((item: { ref: unknown }) => mod.ownedRefKey!(item.ref))
+              .filter((ref: string | undefined): ref is string => typeof ref === "string" && ref.length > 0)
+              .map((ref: string) => ({ ref }))
+          : [];
+        if (refs.length > 0) recordToolEvidence(r.executionId, refs);
+      }
       return r.result;
     });
     // #1292: the model call is started early to overlap with the setReaction/sendTyping
@@ -683,29 +710,8 @@ export async function handleInboundMessage(
           }
         }
       }
-      // Record assistant response to memory (skipped for K — skill-isolated).
-      // Generic synthetic boot greetings stay excluded.
-      // #1946 R2: when memory applies but the runtime is not ready, the skip
-      // is logged at WARN (family + key fingerprint, never content).
-      const simpleAssistantApplies = !isSkillSession && registry.byUserId.get(userId)?.role !== "guest" && !text.startsWith("[SESSION START]");
-      if (simpleAssistantApplies && deps.memoryRuntime != null && deps.memoryRuntime.state !== "ready") {
-        const timestamp = Date.now();
-        const deliveryId = deliveryCorrelation?.executionId ?? `${activeSessionId}-${timestamp}`;
-        logSkippedMemoryMutation({ phase: "after_delivery", family: "assistant", operationKey: assistantMessageKey(msg.platform, msg.channelId, msg.threadId ?? undefined, userId, deliveryId) });
-      }
-      if (deps.memoryRuntime?.state === "ready" && simpleAssistantApplies) {
-        const timestamp = Date.now();
-        const deliveryId = deliveryCorrelation?.executionId ?? `${activeSessionId}-${timestamp}`;
-        const operationKey = assistantMessageKey(msg.platform, msg.channelId, msg.threadId ?? undefined, userId, deliveryId);
-        await attemptMemoryMutation({
-          phase: "after_delivery",
-          family: "assistant",
-          operationKey,
-          run: () => deps.memoryRuntime!.recordMessage({ role: "assistant", content: userResponse, timestamp, userId, sessionId: activeSessionId }, operationKey),
-        });
-        // #1940 R1: a failed archive write is never reported as durable;
-        // the gap is accepted — no outbox or retry subsystem.
-      }
+      // #1975: assistant capture moved to the abmind Pi extension, which
+      // captures the user turn and visible answer on agent_settled.
       // #1940: Pi owns threshold and overflow compaction; abmind
       // conversation compaction is retired (R8). No automatic scheduling.
       // #1724: terminal receipt — after all chunks were externally delivered
@@ -767,7 +773,6 @@ export async function handleInboundMessage(
     }
 
     // --- Deliver response — always chunk and send (#583) ---
-    let lastSentMsgId: number | string | undefined;
     const chunks = adapter.chunkResponse(userResponse);
     logDebug(TAG, `Sending ${chunks.length} chunk(s)`);
     for (const chunk of chunks) {
@@ -775,7 +780,7 @@ export async function handleInboundMessage(
       const clean = chunk.replace(/\[TOPICS:\s*.+?\]/gi, "").replace(/\[REACT:.+?\]/gi, "").trim();
       if (clean) {
         await adapter.sendTyping?.(channelId, msg.threadId);
-        lastSentMsgId = (await deliverAnswer(() => retrySend(() => adapter.sendMessage(channelId, clean, { threadId: msg.threadId, deliveryCorrelation })), terminalSupport)) ?? undefined;
+        await deliverAnswer(() => retrySend(() => adapter.sendMessage(channelId, clean, { threadId: msg.threadId, deliveryCorrelation })), terminalSupport);
         sentAnyChunk = true;
       }
     }
@@ -790,35 +795,8 @@ export async function handleInboundMessage(
       }
     }
 
-    // --- Record to memory (skipped for K — skill-isolated; guests and generic
-    // greeting injects). #1515: a question-bearing boot greeting is recorded
-    // with a storage-only marker; settlement follows only a durable ID. ---
-    // #1946 R2: when memory applies but the runtime is not ready, the skip
-    // is logged at WARN (family + key fingerprint, never content).
-    const isGuest = registry.byUserId.get(userId)?.role === "guest";
-    const assistantApplies = !isSkillSession && !isGuest && !text.startsWith("[SESSION START]");
-    if (assistantApplies && deps.memoryRuntime != null && deps.memoryRuntime.state !== "ready") {
-      const timestamp = Date.now();
-      const deliveryId = lastSentMsgId != null ? String(lastSentMsgId) : (deliveryCorrelation?.executionId ?? `${activeSessionId}-${timestamp}`);
-      logSkippedMemoryMutation({ phase: "after_delivery", family: "assistant", operationKey: assistantMessageKey(msg.platform, msg.channelId, msg.threadId ?? undefined, userId, deliveryId) });
-    }
-    if (deps.memoryRuntime?.state === "ready" && assistantApplies) {
-      const timestamp = Date.now();
-      const deliveryId = lastSentMsgId != null ? String(lastSentMsgId) : (deliveryCorrelation?.executionId ?? `${activeSessionId}-${timestamp}`);
-      const operationKey = assistantMessageKey(msg.platform, msg.channelId, msg.threadId ?? undefined, userId, deliveryId);
-      await attemptMemoryMutation({
-        phase: "after_delivery",
-        family: "assistant",
-        operationKey,
-        run: () => deps.memoryRuntime!.recordMessage({
-          role: "assistant", content: userResponse,
-          timestamp, userId, sessionId: activeSessionId,
-          platformMessageId: lastSentMsgId != null ? String(lastSentMsgId) : undefined,
-        }, operationKey),
-      });
-      // #1940 R1: a failed archive write is never reported as durable;
-      // the gap is accepted — no outbox or retry subsystem.
-    }
+    // #1975: assistant capture moved to the abmind Pi extension, which
+    // captures the raw user turn and visible answer on agent_settled.
 
     // #1940: Pi owns threshold and overflow compaction; abmind
     // conversation compaction is retired (R8). No automatic scheduling.

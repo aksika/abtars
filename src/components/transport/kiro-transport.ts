@@ -36,6 +36,15 @@ export interface PromptRequestContext {
   };
   /** #1444: execution telemetry scope for provider-call correlation. */
   executionTelemetry?: import("../execution-telemetry.js").ExecutionTelemetryScope;
+  /** #1975: host facts for the Pi extension's memory hooks. Raw text is the
+   * inbound user text before abtars-added context; memory is off for group,
+   * guest and skill-isolated turns. */
+  hostTurn?: {
+    kind: "user" | "scheduled" | "synthetic";
+    rawText: string;
+    memory: boolean;
+    recallObserver?: (packet: import("../abmind-client-contract.js").OwnedRecallPacketLike) => void;
+  };
   /** #1502 Task 10: task-local cwd/env; never mutate process.env. */
   executionScope?: ToolExecutionScope;
   /**

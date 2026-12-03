@@ -5,7 +5,6 @@
     "src/boot/heartbeat-tier3.ts": 2,
     "src/boot/phase-agent-api.ts": 1,
     "src/boot/phase-platforms-connect.ts": 1,
-    "src/capabilities/sleep/index.ts": 1,
     "src/components/agent-api-server.ts": 1,
     "src/components/dashboard/dashboard-server.ts": 1,
     "src/components/idle-save.ts": 1,

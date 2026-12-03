@@ -82,7 +82,7 @@ describe("#1321 reconcile sleep-cycle from template", () => {
     expect(result).toBe(modified);
   });
 
-  it("appends sleep-cycle when absent, does not seed hardware-sleep", () => {
+  it("does not seed the retired sleep-cycle task", () => {
     seedTemplate();
     mkdirSync(join(HOME, "tasks"), { recursive: true });
     writeFileSync(tasksPath(), JSON.stringify([
@@ -93,36 +93,9 @@ describe("#1321 reconcile sleep-cycle from template", () => {
 
     const entries = readTasks();
     const ids = entries.map(e => (e as { id: string }).id);
-    expect(ids).toContain("sleep-cycle");
+    expect(ids).not.toContain("sleep-cycle");
     expect(ids).not.toContain("hardware-sleep");
     expect(ids).toContain("morning-greeting");
-    const seeded = entries.find(e => (e as { id: string }).id === "sleep-cycle") as Record<string, unknown>;
-    expect(seeded["executor"]).toBe("system");
-    expect(seeded["action"]).toBe("sleep-cycle");
-  });
-
-  it("never overwrites an existing sleep-cycle entry's schedule or pause state", () => {
-    seedTemplate();
-    mkdirSync(join(HOME, "tasks"), { recursive: true });
-    writeFileSync(tasksPath(), JSON.stringify([
-      { id: "sleep-cycle", executor: "system", action: "sleep-cycle", schedule: "0 3 * * *", paused: true, type: "task", fired: false, createdAt: 0 },
-    ]), "utf-8");
-
-    reconcile(join(HOME, "templates"), HOME);
-
-    const entries = readTasks();
-    expect(entries).toHaveLength(1);
-    const entry = entries.find(e => (e as { id: string }).id === "sleep-cycle") as Record<string, unknown>;
-    expect(entry["schedule"]).toBe("0 3 * * *");
-    expect(entry["paused"]).toBe(true);
-  });
-
-  it("creates tasks.json with sleep-cycle when none exists", () => {
-    seedTemplate();
-    reconcile(join(HOME, "templates"), HOME);
-    const ids = readTasks().map(e => (e as { id: string }).id);
-    expect(ids).toContain("sleep-cycle");
-    // full template copied since no file existed — hardware-sleep comes from seed, not reconcile
   });
 
   it("does nothing when no template exists", () => {

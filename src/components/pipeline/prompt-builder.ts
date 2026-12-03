@@ -4,30 +4,22 @@
  * active recall, large-message interception, injection scan.
  */
 
-import { logInfo, logDebug, logTrace, logWarn } from "../logger.js";
+import { logInfo, logDebug } from "../logger.js";
 import { estimateTokensFromChars } from "../transport/token-budget.js";
 import { localTime } from "../../utils/local-time.js";
 import { interceptLargeMessage } from "../message-interceptor.js";
 import { abmind } from "../../utils/abmind-lazy.js";
-import { getEnv } from "../env-schema.js";
-import type { AbtarsMemoryRuntime, MemoryWritePhase } from "../memory-runtime.js";
-import { attemptMemoryMutation, logSkippedMemoryMutation, asSessionSoulBundle } from "../memory-runtime.js";
-import { inboundExecutionKey, inboundMessageKey } from "../memory-operation-key.js";
 import type { ConversationBuffer } from "../conversation-buffer.js";
-import { isSyntheticTurnText, isTrustedScheduledAnnouncement, type InboundMessage } from "../../types/platform.js";
+import type { InboundMessage } from "../../types/platform.js";
 import type { UserRegistry } from "../user-registry.js";
 import { sessionTypeOf } from "../spin-types.js";
 
 
 const TAG = "pipeline";
-const ACTIVE_MEMORY_LIMIT = 5;
 
 export interface BuildPromptDeps {
-  memoryRuntime: AbtarsMemoryRuntime | null;
-  memoryConfig: { memoryEnabled: boolean; memoryDir: string };
   sessionManager: import("../spin.js").Spin;
   conversationBuffer: ConversationBuffer;
-  contextPercent: number;
   maxContext?: number;
   isAcp?: boolean;
   /** #1940: the turn runs on the Pi AgentSession route (role SOUL lives in
@@ -66,7 +58,7 @@ export async function buildPrompt(
   registry: UserRegistry,
   session?: import("../spin-types.js").ManagedSession,
 ): Promise<BuildPromptResult> {
-  const { memoryRuntime, conversationBuffer, contextPercent } = deps;
+  const { conversationBuffer } = deps;
   const { channelId, isGroup } = msg;
   const userId = msg.userId;
   const { spin } = await import("../spin.js");
@@ -126,140 +118,16 @@ export async function buildPrompt(
     }
   }
 
-  // --- Session-start injection (skipped for K — no A SOUL/session assembly) ---
+  // --- Session-start bookkeeping (memory assembly moved to the Pi extension) ---
   const entry = pSession;
   const isSessionStart = !entry || entry.pendingStart || !entry.seen
     || (deps.piRoute === true && deps.piSessionLive === false);
   logDebug(TAG, `session-state: key=${sessionKey} seen=${entry?.seen} pendingStart=${entry?.pendingStart} isSessionStart=${isSessionStart} memoryMode=${memoryMode}`);
-  // #1940: on the Pi route the role SOUL bundle is the Pi session system
-  // prompt (captured once at session creation, surviving Pi compaction), so
-  // turn text never repeats it. Other routes keep the session-start bundle.
-  const omitSoulForPiRoute = deps.piRoute === true;
-  if (isSessionStart && memoryRuntime?.state === "ready" && memoryMode !== "skill-isolated") {
-    try {
-      const sessionCtx = await memoryRuntime.assembleSessionContext({
-        identity: { principalId: userId, executionId: sessionKey },
-        modelContextTokens: deps.maxContext,
-      });
-      // #1869 — split by mutability: session-start owns profile/notes/
-      // coreFacts via the addressable parts map (fresh read every session),
-      // while SOUL.md + memory-tools.md stay in the boot system prompt.
-      // Older daemons omit parts: fall back to the legacy joined field, which
-      // still yields a working full bundle.
-      const parts = asSessionSoulBundle(sessionCtx.parts);
-      // #1940: on the Pi route the SOUL core blocks live in the session
-      // system prompt — session-start carries only hydration (recall +
-      // wake-up). The ACP route keeps the full bundle.
-      const coreBlocks = omitSoulForPiRoute
-        ? []
-        : (parts !== undefined
-          ? [parts.profile, parts.notes, parts.coreFacts]
-          : [sessionCtx.coreKnowledge]);
-      const sessionParts = [...coreBlocks, sessionCtx.recall, sessionCtx.wakeUp].filter(Boolean);
-      if (sessionParts.length > 0) volatileContext.push({ kind: "session_start", content: sessionParts.join("\n\n") });
-      logDebug(TAG, `session-assembly: key=${sessionKey} outcome=${sessionParts.length > 0 ? "ok" : "empty"} parts=${parts !== undefined ? "parts" : "legacy"} coreChars=${parts !== undefined ? coreBlocks.join("").length : sessionCtx.coreKnowledge.length} recallChars=${sessionCtx.recall.length} wakeChars=${sessionCtx.wakeUp.length}`);
-    } catch (err) {
-      logDebug(TAG, `session-assembly: key=${sessionKey} outcome=failed`);
-      logDebug(TAG, `Session context unavailable: ${err instanceof Error ? err.message : String(err)}`);
-    }
-    // Rebuild combined prompt with session context
-    const sessionParts = volatileContext.map(v => v.content);
-    prompt = `[CONTEXT — do not respond to this section]\n${sessionParts.join("\n\n")}\n[/CONTEXT]\n\n${tsPrefix} ${text}`;
-  }
   if (entry) {
     entry.seen = true;
     entry.pendingStart = false;
   }
-
-  // #1940 R1: memory is decided at abtars start. The inbound archive write is
-  // attempted when memory applies to this turn; a failure is reported and
-  // logged, never turned into a turn rejection or a retry subsystem.
-  // #1946 R2: when memory applies but the runtime is not ready, the skip is
-  // logged at WARN (family + key fingerprint, never content).
   const userRole = registry.byUserId.get(userId)?.role;
-  logTrace(TAG, `recordMessage gate: memory=${memoryRuntime?.state === "ready"} userId=${userId} userRole=${userRole} memoryMode=${memoryMode}`);
-  const memoryAppliesToInbound =
-    deps.memoryConfig.memoryEnabled
-    && memoryMode !== "skill-isolated"
-    && userRole !== "guest"
-    && !text.startsWith("[SESSION START]");
-  const recordInbound = memoryAppliesToInbound && memoryRuntime?.state === "ready";
-  const inboundKey = (): string => {
-    const trustedAnnouncement = isTrustedScheduledAnnouncement(msg.internal) ? msg.internal : undefined;
-    const messageIdStr = trustedAnnouncement?.eventId
-      ?? (typeof msg.messageId === "number" || typeof msg.messageId === "string" ? String(msg.messageId) : "");
-    const messageTimestamp = msg.timestamp;
-    return messageIdStr
-      ? inboundMessageKey(msg.platform, msg.channelId, msg.threadId, userId, messageIdStr)
-      : inboundExecutionKey(msg.platform, msg.channelId, msg.threadId, userId, `${sessionKey}:${messageTimestamp}`);
-  };
-  if (memoryAppliesToInbound && memoryRuntime != null && memoryRuntime.state !== "ready") {
-    logSkippedMemoryMutation({ phase: "before_model", family: "inbound", operationKey: inboundKey() });
-  }
-  if (recordInbound) {
-    // #1724: a trusted scheduled-announcement event carries its durable,
-    // card-derived identity — delivery retries must deduplicate against the
-    // same inbound row instead of recording a fresh turn per attempt.
-    // #1873: that row records the historical form from trusted metadata; the
-    // live text (one-time announcement instruction) is never persisted.
-    const trustedAnnouncement = isTrustedScheduledAnnouncement(msg.internal) ? msg.internal : undefined;
-    const operationKey = inboundKey();
-    const phase: MemoryWritePhase = "before_model";
-    const result = await attemptMemoryMutation({
-      phase,
-      family: "inbound",
-      operationKey,
-      run: () => memoryRuntime!.recordMessage(
-        { role: "user", content: trustedAnnouncement?.savedText ?? text, timestamp: msg.timestamp, userId, sessionId: sessionKey, platformMessageId: typeof msg.messageId === "number" || typeof msg.messageId === "string" ? msg.messageId : undefined },
-        operationKey,
-      ),
-    });
-    if (!result.ok) logWarn(TAG, `Inbound archive write failed for ${sessionKey} — not recorded`);
-  }
-
-  // --- Active recall (skipped for K — skill-isolated memory boundary) ---
-  let recalledHits: Array<{ ref: string; contentEn: string }> | undefined;
-  if (memoryMode !== "skill-isolated" && getEnv().activeMemory && memoryRuntime?.state === "ready") {
-    const userEntry = registry.byUserId.get(userId);
-    if (userEntry?.role !== "guest" && (contextPercent < 0 || contextPercent < getEnv().ctxCompactPct)) {
-      try {
-        // #1928 M4 — the verbatim turn rides as the fast raw turn with host
-        // capacity; the owner packet is injected verbatim. No floors,
-        // numeric-ref selection, or local rendering: citations name the
-        // owner ref keys carried on each hit.
-        const t0 = performance.now();
-        // #1965: only a genuine one-to-one owner turn may carry abmind's
-        // Dreamy question. Bridge-authored turns (boot greeting, system and
-        // task notices, scheduled announcements) and group chats recall
-        // without it.
-        const ownerConversationTurn = !isGroup
-          && !isSyntheticTurnText(text)
-          && !isTrustedScheduledAnnouncement(msg.internal);
-        const recall = await memoryRuntime.recall({
-          query: text,
-          profile: "recall_fast",
-          intent: ownerConversationTurn ? "automatic" : "explicit",
-          rawTurn: text,
-          userId,
-          limit: ACTIVE_MEMORY_LIMIT,
-        });
-        // #1965: inject whenever the owner packet carries text. Skipped or
-        // no-hit packets may still carry the Dreamy question section; the
-        // header must not forbid restating it to the user.
-        if (recall.context.length > 0) {
-          const block = `[MEMORY CONTEXT — auto-recalled]\n${recall.context}\n(Reference keys are shown as [n] (ref); if your answer relies on them, end your reply with [SUPPORT: ref, ...] listing only those refs.)\n[/MEMORY CONTEXT]`;
-          volatileContext.push({ kind: "recall", content: block });
-          prompt = `${block}\n\n${prompt}`;
-          recalledHits = recall.hits.map((h) => ({ ref: h.ref, contentEn: h.content }));
-          logDebug(TAG, `Active recall: ${recall.hits.length} hits, status=${recall.status}, ${block.length} chars, ${Math.round(performance.now() - t0)}ms`);
-          logTrace(TAG, `recall content: ${block}`);
-        }
-        logDebug(TAG, `Active recall outcome: status=${recall.status} omissions=${(recall.omissionReasons ?? []).join("; ") || "none"}`);
-      } catch (err) {
-        logDebug(TAG, `Active recall failed: ${err instanceof Error ? err.message : String(err)}`);
-      }
-    }
-  }
 
   // --- Intercept oversized prompts (skip on session-start) ---
   if (!isSessionStart) {
@@ -284,5 +152,5 @@ export async function buildPrompt(
     volatileContext,
   };
 
-  return { prompt, isSessionStart, imageContent, recalledHits, currentTurn };
+  return { prompt, isSessionStart, imageContent, recalledHits: undefined, currentTurn };
 }

@@ -31,15 +31,6 @@
     "enabled": true
   },
   {
-    "id": "sleep-cycle",
-    "kind": "system",
-    "action": "sleep-cycle",
-    "schedule": "0 2 * * *",
-    "delivery": "silent",
-    "priority": "medium",
-    "enabled": true
-  },
-  {
     "id": "hardware-sleep",
     "kind": "system",
     "action": "hardware-sleep",

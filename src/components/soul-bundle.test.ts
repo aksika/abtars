@@ -80,10 +80,3 @@ describe("Main injection split (#1869)", () => {
     rmSync(TEST_HOME, { recursive: true, force: true });
   });
 });
-
-describe("Main SOUL fetch for a new Pi session (#1940)", () => {
-  it("throws when abmind returns no SOUL bundle", async () => {
-    const { fetchMainSoulBundle } = await import("./soul-bundle.js");
-    await expect(fetchMainSoulBundle({ assembleSessionContext: async () => ({}) }, "master")).rejects.toThrow(/no SOUL bundle/);
-  });
-});

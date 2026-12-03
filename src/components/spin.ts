@@ -933,6 +933,7 @@ export class Spin {
         // ManagedSession — model arguments can never select or override it.
         sessionType: sessionType(session),
         directContextTurn: spec.directContextTurn,
+        hostTurn: spec.hostTurn,
         executionScope: spec.executionScope,
         deadlineAt: spec.deadlineAt,
         providerInactivityTimeoutMs: spec.providerInactivityTimeoutMs,

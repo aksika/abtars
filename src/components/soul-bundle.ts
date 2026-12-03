@@ -10,7 +10,7 @@ import { abtarsHome, abtarsRoot, abmindHome } from "../paths.js";
 import { loadUsers, buildUsersBlock } from "./user-registry.js";
 import { describeSoulInputs } from "./soul-input-manifest.js";
 import type { SessionType } from "./spin-types.js";
-import { asSessionSoulBundle, type SessionSoulBundle } from "./memory-runtime.js";
+import { type SessionSoulBundle } from "./memory-runtime.js";
 
 const TAG = "soul-bundle";
 
@@ -148,30 +148,33 @@ export function buildSoulBundle(type: SessionType, bundle?: SessionSoulBundle | 
   return resolveVariables(parts.join("\n\n---\n\n"));
 }
 
-/** Runtime surface needed to fetch the Main SOUL bundle from abmind. */
-export interface MainSoulAssemblyRuntime {
-  assembleSessionContext(input: {
-    identity: { principalId: string; executionId: string };
-    includeHistory: false;
-  }): Promise<{ soulBundle?: unknown }>;
-}
-
 /**
- * #1940 R3: fetch Main's SOUL bundle from abmind for a new Pi session. A
- * failed or empty fetch throws — the caller fails session creation visibly
- * instead of substituting another bundle.
+ * #1975: Main's host-owned prompt parts. abtars supplies the skills catalog,
+ * users block and time; the abmind Pi extension adds the persona (soul and
+ * memory tools). Without a working memory extension the minimal fallback is
+ * the only identity available, so it is included then.
  */
-export async function fetchMainSoulBundle(
-  memoryRuntime: MainSoulAssemblyRuntime,
-  principalId: string,
-): Promise<SessionSoulBundle> {
-  const sessionContext = await memoryRuntime.assembleSessionContext({
-    identity: { principalId, executionId: "session-start" },
-    includeHistory: false,
-  });
-  const bundle = asSessionSoulBundle(sessionContext.soulBundle);
-  if (!bundle) throw new Error("abmind returned no SOUL bundle for the new session");
-  return bundle;
+export function buildMainHostBundle(memoryAvailable: boolean): string {
+  const parts: string[] = [];
+  if (!memoryAvailable) {
+    const inputs = describeSoulInputs({
+      memoryMode: "unavailable",
+      abtarsHome: abtarsHome(),
+      abtarsRoot: abtarsRoot(),
+      abmindHome: abmindHome(),
+    });
+    const fallback = inputs.find(i => i.id === "main.minimal-fallback");
+    const minimal = fallback ? readOr(fallback.path) : "";
+    parts.push(minimal || "[SYSTEM] Memory unavailable. Operate without persistent memory.");
+  }
+  const skillsCatalog = readOr(join(abtarsHome(), "skills", "skills_catalog.md"));
+  if (skillsCatalog) parts.push(skillsCatalog);
+  try {
+    const registry = loadUsers();
+    if (registry.users.length > 0) parts.push(buildUsersBlock(registry));
+  } catch (err) { logAndSwallow(TAG, "op", err); }
+  parts.push(buildCurrentTime());
+  return resolveVariables(parts.join("\n\n---\n\n"));
 }
 
 function resolveVariables(text: string): string {

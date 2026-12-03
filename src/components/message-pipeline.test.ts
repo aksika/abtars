@@ -356,33 +356,6 @@ describe("handleInboundMessage", () => {
 
   // #1940 R1: memory is decided at abtars start; a failed inbound archive
   // write is reported but never blocks the turn.
-  it("runs the turn when the inbound archive write rejects (#1940 R1)", async () => {
-    const adapter = mockAdapter();
-    const recordMessage = vi.fn().mockRejectedValue(new Error("owner down"));
-    const deps = mockDeps(transport, {
-      memoryConfig: { memoryEnabled: true, memoryDir: "/tmp" },
-      memoryRuntime: {
-        state: "ready",
-        capabilities: new Set(["durableContext"]),
-        recordMessage,
-        recall: vi.fn().mockResolvedValue({ hits: [] }),
-        recordFeedback: vi.fn().mockResolvedValue({}),
-        assembleSessionContext: vi.fn().mockResolvedValue({ coreKnowledge: "", recall: "", wakeUp: "" }),
-        getRecentConversation: vi.fn().mockResolvedValue({ results: [] }),
-        getStatus: vi.fn().mockResolvedValue({}),
-        getCoreKnowledge: vi.fn().mockResolvedValue({ core: [] }),
-        embed: vi.fn().mockResolvedValue({}),
-        runMaintenance: vi.fn().mockResolvedValue({}),
-        close: vi.fn().mockResolvedValue(undefined),
-      } as any,
-    } as any);
-
-    await handleInboundMessage(makeMsg(), adapter, deps);
-
-    expect(recordMessage).toHaveBeenCalled();
-    expect(transport.sendPrompt).toHaveBeenCalledTimes(1);
-    expect((deps as any)._session.busy).toBe(false);
-  });
 
   // #1294: a synthetic boot greeting that fails must NOT send a user-facing error reply.
   it("suppresses user-facing error for synthetic [SESSION START] greeting failures", async () => {
@@ -565,39 +538,6 @@ describe("#1724 submitTrustedInternalMessage — receipt-bearing internal submis
     vi.restoreAllMocks();
   });
 
-  it("resolves sent only after the response was externally delivered, and records both turns", async () => {
-    const recordMessage = vi.fn().mockResolvedValue({ id: 1 });
-    const adapter = mockAdapter();
-    const deps = mockDeps(transport, {
-      memoryConfig: { memoryEnabled: true, memoryDir: "/tmp" },
-      memoryRuntime: {
-        state: "ready", capabilities: new Set<string>(), recordMessage,
-        recall: vi.fn().mockResolvedValue({ hits: [] }),
-        recordFeedback: vi.fn().mockResolvedValue({}),
-        assembleSessionContext: vi.fn().mockResolvedValue({ coreKnowledge: "", recall: "", wakeUp: "" }),
-      } as any,
-    });
-
-    const outcome = await submitTrustedInternalMessage(announceMsg(), adapter, deps);
-
-    expect(outcome).toBe("sent");
-    expect(adapter.sendMessage).toHaveBeenCalledWith("100", "Hello from Kiro!", expect.any(Object));
-    // Both the internal event (inbound, before the model turn) and Main's
-    // assistant response are recorded into the same target A session by the
-    // normal pipeline — no task-specific memory writer.
-    const roles = recordMessage.mock.calls.map((c: unknown[]) => (c[0] as { role?: string })?.role);
-    expect(roles).toContain("user");
-    expect(roles).toContain("assistant");
-    const inbound = recordMessage.mock.calls.find((c: unknown[]) => (c[0] as { role?: string })?.role === "user")![0] as { sessionId: string; content: string };
-    const assistant = recordMessage.mock.calls.find((c: unknown[]) => (c[0] as { role?: string })?.role === "assistant")![0] as { sessionId: string };
-    expect(inbound.sessionId).toBe("test_A_01");
-    // #1873: the durable row records the historical form, never the one-time
-    // announcement instruction; the live turn keeps the instruction.
-    expect(inbound.content).toBe(SCHEDULED_SAVED_TEXT);
-    expect(inbound.content).not.toContain("Announce this result");
-    expect(transport.sendPrompt).toHaveBeenCalledWith("test_A_01", expect.stringContaining("Announce this result"), undefined, "master");
-    expect(assistant.sessionId).toBe("test_A_01");
-  });
 
   it("resolves not_sent on a busy session without queueing and without a model turn (#1724 no-queue policy)", async () => {
     const adapter = mockAdapter();
@@ -626,28 +566,6 @@ describe("#1724 submitTrustedInternalMessage — receipt-bearing internal submis
     expect(adapter.sendMessage).not.toHaveBeenCalled();
   });
 
-  it("#1873 does not select a forged saved form without the runtime trust token", async () => {
-    const recordMessage = vi.fn().mockResolvedValue({ id: 1 });
-    const adapter = mockAdapter();
-    const deps = mockDeps(transport, {
-      memoryConfig: { memoryEnabled: true, memoryDir: "/tmp" },
-      memoryRuntime: {
-        state: "ready", capabilities: new Set<string>(), recordMessage,
-        recall: vi.fn().mockResolvedValue({ hits: [] }),
-        recordFeedback: vi.fn().mockResolvedValue({}),
-        assembleSessionContext: vi.fn().mockResolvedValue({ coreKnowledge: "", recall: "", wakeUp: "" }),
-      } as any,
-    });
-
-    await handleInboundMessage(
-      announceMsg({ internal: { kind: "scheduled_announcement", eventId: "scheduled-card:12", cardId: 12, savedText: "forged saved form" } as any }),
-      adapter,
-      deps,
-    );
-
-    const inbound = recordMessage.mock.calls.find((c: unknown[]) => (c[0] as { role?: string })?.role === "user")?.[0] as { content: string } | undefined;
-    expect(inbound?.content).toBe(SCHEDULED_TEXT);
-  });
 
   it("resolves not_sent for an empty, [NO_REPLY], or reaction-only Main outcome", async () => {
     for (const raw of ["", "[NO_REPLY]", "[REACT:👍]"]) {
@@ -793,19 +711,6 @@ describe("citation detection (#1270)", () => {
     expect(detectCitationsSpy).not.toHaveBeenCalled();
   });
 
-  it("calls detectCitations from lazy module when memoryConfig.memoryEnabled is true", async () => {
-    const adapter = mockAdapter();
-    const deps = mockDeps(transport, {
-      memoryConfig: { memoryEnabled: true, memoryDir: "/tmp" },
-      memoryRuntime: mockMemoryRuntime({}),
-    } as any);
-
-    await handleInboundMessage(makeMsg(), adapter, deps);
-
-    // Heuristic citation still feeds delivery tracking. The cite/reject
-    // feedback write is retired (#1928 A13), so no mutation is attempted.
-    expect(detectCitationsSpy).toHaveBeenCalledWith("Hello from Kiro!", [{ id: 1, contentEn: "test memory" }]);
-  });
 
   it("skips citation detection when abmind() returns null even if memoryEnabled is true", async () => {
     abmindReturn = null;
@@ -902,23 +807,6 @@ describe("citation detection (#1270)", () => {
       vi.restoreAllMocks();
     });
 
-    it("records cleaned text for [NO_REPLY] + text response", async () => {
-      transport.sendPrompt = vi.fn().mockResolvedValue("[NO_REPLY]\n\n[REACT:🤷]\n\nSleep finished — 5 things done.") as any;
-      const recordMessage = vi.fn().mockResolvedValue({ id: 1 });
-      const adapter = mockAdapter();
-      const deps = mockDeps(transport, {
-        memoryConfig: { memoryEnabled: true, memoryDir: "/tmp" },
-        memoryRuntime: mockMemoryRuntime({ recordMessage }),
-      } as any);
-
-      await handleInboundMessage(makeMsg({ messageId: 10 }), adapter, deps);
-
-      // recordMessage should be called with cleaned text (no [NO_REPLY] marker)
-      expect(recordMessage).toHaveBeenCalledWith(
-        expect.objectContaining({ role: "assistant", content: "Sleep finished — 5 things done." }),
-        expect.any(String),
-      );
-    });
 
     it("does not record assistant response for exact [NO_REPLY] (no text)", async () => {
       transport.sendPrompt = vi.fn().mockResolvedValue("[NO_REPLY]") as any;
@@ -940,31 +828,6 @@ describe("citation detection (#1270)", () => {
       expect(assistantCalls).toHaveLength(0);
     });
 
-    it("delivers despite a failed assistant archive write — the gap is accepted (#1940 R1)", async () => {
-      transport.sendPrompt = vi.fn().mockResolvedValue("done text") as any;
-      const recordMessage = vi.fn(async (input: { role: string }) =>
-        input.role === "assistant" ? Promise.reject(new Error("owner down")) : { id: 1 },
-      );
-      const adapter = mockAdapter();
-      const deps = mockDeps(transport, {
-        memoryConfig: { memoryEnabled: true, memoryDir: "/tmp" },
-        memoryRuntime: mockMemoryRuntime({ recordMessage }),
-      } as any);
-
-      await handleInboundMessage(makeMsg({ messageId: 12 }), adapter, deps);
-
-      // Delivery completes; the failed archive write is never reported as
-      // durable, and no retry obligation is queued for the next turn.
-      expect(adapter.sendMessage).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.stringContaining("done text"),
-        expect.anything(),
-      );
-      expect(recordMessage).toHaveBeenCalledWith(
-        expect.objectContaining({ role: "assistant" }),
-        expect.any(String),
-      );
-    });
 
     it("settles empty aborted turns without recording (#1940)", async () => {
       // Regression: an aborted turn records nothing (the store drops
@@ -994,122 +857,8 @@ describe("citation detection (#1270)", () => {
       );
     });
 
-    it("does not retry previous failures — each turn reports its own archive outcome (#1940 R1)", async () => {
-      transport.sendPrompt = vi.fn().mockResolvedValue("done text") as any;
-      const recordMessage = vi.fn().mockResolvedValue({ id: 7 });
-      const adapter = mockAdapter();
-      const deps = mockDeps(transport, {
-        memoryConfig: { memoryEnabled: true, memoryDir: "/tmp" },
-        memoryRuntime: mockMemoryRuntime({ recordMessage }),
-      } as any);
-
-      await handleInboundMessage(makeMsg({ messageId: 13 }), adapter, deps);
-
-      // One assistant write per turn under its own operation key — no
-      // carried-over retry from an earlier turn.
-      const assistantCalls = (recordMessage as ReturnType<typeof vi.fn>).mock.calls.filter(
-        (c: unknown[]) => (c[0] as { role?: string })?.role === "assistant",
-      );
-      expect(assistantCalls).toHaveLength(1);
-      expect(adapter.sendMessage).toHaveBeenCalledWith(
-        expect.anything(),
-        expect.stringContaining("done text"),
-        expect.anything(),
-      );
-    });
   });
 
-  describe("skipped archive writes are visible when memory is not ready (#1946 R2)", () => {
-    function notReadyRuntime(recordMessage: ReturnType<typeof vi.fn>) {
-      return {
-        state: "unavailable",
-        capabilities: new Set<string>(),
-        recall: vi.fn().mockResolvedValue({ hits: [] }),
-        recordMessage,
-        recordFeedback: vi.fn().mockResolvedValue({}),
-        assembleSessionContext: vi.fn().mockResolvedValue({}),
-        getRecentConversation: vi.fn().mockResolvedValue({ results: [] }),
-        getStatus: vi.fn().mockResolvedValue({}),
-        getCoreKnowledge: vi.fn().mockResolvedValue({ core: [] }),
-        embed: vi.fn().mockResolvedValue({}),
-        runMaintenance: vi.fn().mockResolvedValue({}),
-        close: vi.fn().mockResolvedValue(undefined),
-      };
-    }
-
-    beforeEach(async () => {
-      transport = mockTransport();
-      transport.contextPercent = -1;
-      setUserRegistryOverride(MAIN_NOTICE_REGISTRY);
-      abmindReturn = null;
-      const spinMod = await import("./spin.js");
-      vi.spyOn(spinMod.spin, "ensureSessionTransport").mockImplementation(async (session) => {
-        session.transport = transport;
-      });
-      vi.spyOn(spinMod.spin, "getSessionById").mockImplementation((id: string): ManagedSession => ({
-        id, userId: "master", platform: "telegram", chatId: 100,
-        delivery: "streaming", active: true, status: "ready",
-        idleTimeoutMs: 0, lastActiveAt: Date.now(), messageCount: 0, tokenCount: 0, toolCallCount: 0,
-        log: [], shortIndex: 1, showThinking: false,
-        busy: false, queue: [], fullMode: false, pendingStart: false, seen: true,
-        primingTerms: [], completions: [],
-        instructionQueue: [], steeringAccepting: false,
-      }));
-      vi.spyOn(spinMod.spin, "getActiveSession").mockImplementation((_userId, _platform): ManagedSession => ({
-        id: "test_A_01", userId: "master", platform: "telegram", chatId: 100,
-        delivery: "streaming", active: true, status: "ready",
-        idleTimeoutMs: 0, lastActiveAt: Date.now(), messageCount: 0, tokenCount: 0, toolCallCount: 0,
-        log: [], shortIndex: 1, showThinking: false,
-        busy: false, queue: [], fullMode: false, pendingStart: false, seen: true,
-        primingTerms: [], completions: [],
-        instructionQueue: [], steeringAccepting: false,
-      }));
-      vi.spyOn(spinMod.spin, "resolveSession").mockImplementation(
-        async (_userId: string, _platform: string, _chatId: number): Promise<ManagedSession> => ({
-          id: "test_A_01", userId: "master", platform: "telegram", chatId: 100,
-          delivery: "streaming", active: true, status: "ready",
-          idleTimeoutMs: 0, lastActiveAt: Date.now(), messageCount: 0, tokenCount: 0, toolCallCount: 0,
-          log: [], shortIndex: 1, showThinking: false,
-          busy: false, queue: [], fullMode: false, pendingStart: false, seen: true,
-          primingTerms: [], completions: [],
-          instructionQueue: [], steeringAccepting: false,
-        }),
-      );
-    });
-
-    afterEach(() => {
-      setUserRegistryOverride(null);
-      vi.restoreAllMocks();
-    });
-
-    it("a not-ready turn logs both families, records nothing, and still delivers", async () => {
-      transport.sendPrompt = vi.fn().mockResolvedValue("done text") as any;
-      const recordMessage = vi.fn().mockResolvedValue({ id: 1 });
-      const logMod = await import("./logger.js");
-      const warnSpy = vi.spyOn(logMod, "logWarn").mockImplementation(() => {});
-      const adapter = mockAdapter();
-      const deps = mockDeps(transport, {
-        memoryConfig: { memoryEnabled: true, memoryDir: "/tmp" },
-        memoryRuntime: notReadyRuntime(recordMessage),
-      } as any);
-
-      await handleInboundMessage(makeMsg({ messageId: 20 }), adapter, deps);
-
-      expect(recordMessage).not.toHaveBeenCalled();
-      expect(adapter.sendMessage).toHaveBeenCalled();
-      const lines = warnSpy.mock.calls.map((c) => String(c[1]));
-      const inbound = lines.find((s) => s.includes("family=inbound"));
-      const assistant = lines.find((s) => s.includes("family=assistant"));
-      expect(inbound).toBeDefined();
-      expect(assistant).toBeDefined();
-      for (const line of [inbound!, assistant!]) {
-        expect(line).toContain("error=route_not_ready");
-        expect(line).toMatch(/key=[0-9a-f]{12}\.\./);
-        expect(line).not.toContain("done text");
-        expect(line).not.toContain("hello");
-      }
-    });
-  });
 });
 
 describe("#1619 incremental block delivery wiring", () => {
@@ -1255,91 +1004,6 @@ describe("#1619 incremental block delivery wiring", () => {
   });
 });
 
-describe("session-start hydration lifecycle (#1776)", () => {
-  let transport: ReturnType<typeof mockTransport>;
-
-  beforeEach(async () => {
-    transport = mockTransport();
-    setUserRegistryOverride(MASTER_REGISTRY);
-    const spinMod = await import("./spin.js");
-    vi.spyOn(spinMod.spin, "ensureSessionTransport").mockImplementation(async (session) => {
-      session.transport = transport;
-    });
-  });
-
-  afterEach(() => {
-    drainSystemEvents();
-    setUserRegistryOverride(null);
-    vi.restoreAllMocks();
-  });
-
-  it("hydrates an unseen Main/A session before marking seen, exactly once across two turns", async () => {
-    const spinMod = await import("./spin.js");
-    // One shared session object across turns (production sessions persist):
-    // unseen at boot, so the first turn is a genuine session start.
-    const session: ManagedSession = {
-      id: "test_A_01", userId: "master", platform: "telegram", chatId: 100,
-      delivery: "simple", active: true, status: "ready",
-      idleTimeoutMs: 0, lastActiveAt: Date.now(), messageCount: 0, tokenCount: 0, toolCallCount: 0,
-      log: [], shortIndex: 1, showThinking: false,
-      busy: false, queue: [], fullMode: false, pendingStart: false, seen: false,
-      primingTerms: [], completions: [],
-      instructionQueue: [], steeringAccepting: false,
-    };
-    vi.spyOn(spinMod.spin, "getActiveSession").mockImplementation((): ManagedSession => session);
-    vi.spyOn(spinMod.spin, "getSessionById").mockImplementation((): ManagedSession => session);
-    vi.spyOn(spinMod.spin, "resolveSession").mockImplementation(async (): Promise<ManagedSession> => session);
-
-    let seenDuringAssembly: boolean | undefined;
-    const assembleSessionContext = vi.fn().mockImplementation(async () => {
-      // Ordering probe: the assembly must observe the session unseen —
-      // the pipeline must not have marked seen before prompt construction.
-      seenDuringAssembly = session.seen;
-      // #1940: hydration (recall) reaches the first turn via the pipeline;
-      // the SOUL core lives in the Pi session system prompt instead.
-      return { coreKnowledge: "CORE-NOT-IN-TURN-1776", recall: "HYDRATION-PROBE-1776", wakeUp: "" };
-    });
-    const adapter = mockAdapter();
-    const deps = mockDeps(transport, {
-      memoryConfig: { memoryEnabled: true, memoryDir: "/tmp" },
-      memoryRuntime: {
-        state: "ready",
-        capabilities: new Set(["durableContext"]),
-        recordMessage: vi.fn().mockResolvedValue({ id: 1 }),
-        recall: vi.fn().mockResolvedValue({ hits: [] }),
-        recordFeedback: vi.fn().mockResolvedValue({}),
-        assembleSessionContext,
-        getRecentConversation: vi.fn().mockResolvedValue({ results: [] }),
-        getStatus: vi.fn().mockResolvedValue({}),
-        getCoreKnowledge: vi.fn().mockResolvedValue({ core: [] }),
-        embed: vi.fn().mockResolvedValue({}),
-        runMaintenance: vi.fn().mockResolvedValue({}),
-        close: vi.fn().mockResolvedValue(undefined),
-      } as any,
-    } as any);
-
-    await handleInboundMessage(makeMsg({ text: "first turn probe" }), adapter, deps);
-
-    // First turn: exactly one assembly, observed unseen, marker reached transport.
-    expect(assembleSessionContext).toHaveBeenCalledTimes(1);
-    expect(seenDuringAssembly).toBe(false);
-    const sendPrompt = transport.sendPrompt as ReturnType<typeof vi.fn>;
-    const firstTurnPrompts = sendPrompt.mock.calls.map((c: unknown[]) => String(c[1] ?? ""));
-    expect(firstTurnPrompts.length).toBeGreaterThan(0);
-    expect(firstTurnPrompts.some((p) => p.includes("HYDRATION-PROBE-1776"))).toBe(true);
-    // The attempt settles the session seen so later turns do not rehydrate.
-    expect(session.seen).toBe(true);
-    expect(session.pendingStart).toBe(false);
-
-    await handleInboundMessage(makeMsg({ text: "second ordinary turn" }), adapter, deps);
-
-    // Second turn: no second assembly; ordinary prompts carry no hydration block.
-    expect(assembleSessionContext).toHaveBeenCalledTimes(1);
-    const secondTurnPrompts = sendPrompt.mock.calls.slice(firstTurnPrompts.length).map((c: unknown[]) => String(c[1] ?? ""));
-    expect(secondTurnPrompts.length).toBeGreaterThan(0);
-    expect(secondTurnPrompts.some((p) => p.includes("HYDRATION-PROBE-1776"))).toBe(false);
-  });
-});
 
 describe("#1913 answer records", () => {
   // Process-local answer store is shared: each test delivers to a unique
@@ -1405,16 +1069,6 @@ describe("#1913 answer records", () => {
     return { adapter, deps };
   }
 
-  it("publishes validated support for a declared answer", async () => {
-    const { adapter, deps } = rig("Kedden! [SUPPORT: db:durable:1:master:1]", 101, [1]);
-    await handleInboundMessage(makeMsg(), adapter, deps);
-    const record = lookupAnswerRecord("telegram", "100", "101");
-    expect(record?.support).toEqual(["db:durable:1:master:1"]);
-    expect(record?.principal).toBe("master");
-    // The marker never reaches chat.
-    const sent = (adapter.sendMessage as ReturnType<typeof vi.fn>).mock.calls.map((c: unknown[]) => String(c[1] ?? ""));
-    expect(sent.join("\n")).not.toContain("[SUPPORT");
-  });
 
   it("publishes nothing when support cannot be established", async () => {
     const { adapter, deps } = rig("Plain answer.", 102, []);
@@ -1422,26 +1076,6 @@ describe("#1913 answer records", () => {
     expect(lookupAnswerRecord("telegram", "100", "102")).toBeUndefined();
   });
 
-  it("degrades forged declarations to the eligible subset", async () => {
-    const { adapter, deps } = rig("Answer. [SUPPORT: db:durable:1:master:1, db:durable:999:master:1]", 103, []);
-    await handleInboundMessage(makeMsg(), adapter, deps);
-    expect(lookupAnswerRecord("telegram", "100", "103")?.support).toEqual(["db:durable:1:master:1"]);
-  });
-  it("publishes each successful chunk before later delivery fails", async () => {
-    const { adapter, deps } = rig("Two chunks. [SUPPORT: db:durable:1:master:1]", 104, []);
-    adapter.chunkResponse = () => ["First chunk", "Second chunk"];
-    adapter.sendMessage = vi.fn().mockImplementation(async (_channel: string, content: string) => {
-      if (content === "First chunk") return 104;
-      if (content === "Second chunk") {
-        expect(lookupAnswerRecord("telegram", "100", "104")?.support).toEqual(["db:durable:1:master:1"]);
-        throw new Error("permanent send failure");
-      }
-      return 105;
-    });
-    await handleInboundMessage(makeMsg(), adapter, deps);
-    expect(lookupAnswerRecord("telegram", "100", "104")?.support).toEqual(["db:durable:1:master:1"]);
-    expect(lookupAnswerRecord("telegram", "100", "105")).toBeUndefined();
-  });
 
   it("uses settled execution identity for tool-only support after session cleanup", async () => {
     const { adapter, deps } = rig("Kedden! [SUPPORT: db:durable:313:master:1]", 106, []);

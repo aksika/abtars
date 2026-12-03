@@ -21,8 +21,7 @@
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { logDebug, logWarn } from "../logger.js";
-import { resolvePiInstallation, loadPiModule } from "../pi-installation.js";
+import { logDebug, logWarn } from "../logger.js";import { resolvePiInstallation, loadPiModule } from "../pi-installation.js";
 import type { PiModuleSpecifier } from "../pi-installation.js";
 import { getToolDefinitions, executeToolCall, checkToolAvailability } from "./tool-registry.js";
 import type { ToolExecutionContext } from "./tool-registry.js";
@@ -40,6 +39,9 @@ import { limitPiCoreToolResult } from "./pi-core-tools.js";
 import { ProviderExecutionError, terminalFailureCodeFor } from "./provider-failure.js";
 import type { PiCoreToolContext } from "./pi-core-tools.js";
 import { recordDeliveredRecall } from "../answer-evidence.js";
+import { getInstanceName } from "../soul-bundle.js";
+import { createAbtarsPiExtension } from "../../utils/abmind-pi-extension.js";
+import type { AbmindPiTurnHost } from "../../utils/abmind-pi-extension.js";
 import type { ModelCandidate } from "./model-candidates.js";
 import { mapProviderName } from "./pi-runtime.js";
 import type { ReasoningEffort } from "./kiro-transport.js";
@@ -167,6 +169,14 @@ export interface PiAgentSessionInit {
   thinkingLevel?: ReasoningEffort;
   cwd?: string;
   agentDir?: string;
+  /** #1975: extension host facts for this session. Absent keeps memory off. */
+  host?: {
+    principalId: string;
+    memory: boolean;
+    purpose: "conversation" | "work";
+    origin: string;
+    serveSleep: boolean;
+  };
 }
 
 export interface PiAgentSessionTurn {
@@ -175,6 +185,8 @@ export interface PiAgentSessionTurn {
   images?: Array<{ type: "image"; mimeType?: string; data?: string }>;
   /** Per-turn event mirror for delivery callbacks; cleared at settle. */
   onEvent?: (event: { type: string } & Record<string, unknown>) => void;
+  /** #1975: extension turn facts (raw text and kind). */
+  host?: AbmindPiTurnHost;
 }
 
 export interface PiAgentSessionTurnResult {
@@ -210,6 +222,8 @@ interface LivePiAgentSession {
   safety: PiExecutionSafetyController | null;
   /** Provider requests started in the current prompt run (turn_start count). */
   providerRequests: number;
+  /** Extension turn facts for the active prompt (#1975). */
+  hostTurn: AbmindPiTurnHost;
 }
 
 function freshCollector(): NonNullable<LivePiAgentSession["collector"]> {
@@ -228,13 +242,16 @@ export class PiAgentSessionStore {
   private factory: PiAgentSessionFactory | null = null;
   private modelRuntime: PiModelRuntimeLike | null = null;
   private readonly live = new Map<string, LivePiAgentSession>();
+  private readonly sleepRunner: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["sleepRunner"];
 
   constructor(args: {
     loadFactory?: PiAgentSessionFactoryLoader;
     cwd?: string;
     agentDir?: string;
+    sleepRunner?: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["sleepRunner"];
   } = {}) {
     this.loadFactory = args.loadFactory ?? loadPiAgentSessionFactory;
+    this.sleepRunner = args.sleepRunner;
     this.cwd = args.cwd ?? process.cwd();
     // Pi's DefaultResourceLoader requires an explicit agentDir (resolution
     // root for skills/prompts/themes/extension paths); with everything
@@ -342,8 +359,11 @@ export class PiAgentSessionStore {
   private buildCustomTools(
     record: { authority: PiAgentSessionToolAuthority },
     sandboxPolicy: SandboxPolicy,
+    extensionEnabled: boolean,
   ): Array<Record<string, unknown>> {
-    const definitions = getToolDefinitions();
+    const sharedToolNames = new Set(["memory_recall", "memory_store", "secret_find"]);
+    const definitions = getToolDefinitions()
+      .filter(descriptor => !(extensionEnabled && sharedToolNames.has(descriptor.name)));
     const tools: Array<Record<string, unknown>> = [];
     for (const descriptor of definitions) {
       if (!checkTool(descriptor.name, sandboxPolicy).allowed) continue;
@@ -468,12 +488,30 @@ export class PiAgentSessionStore {
       collector: null,
       safety: null,
       providerRequests: 0,
+      hostTurn: { kind: "user", prompt: "" },
     };
+    const extensionFactory = init.host?.memory === true
+      ? createAbtarsPiExtension({
+          principalId: init.host.principalId,
+          ...(this.sleepRunner !== undefined ? { sleepRunner: this.sleepRunner } : {}),
+          host: {
+            session: () => ({
+              principalId: init.host!.principalId,
+              conversationId: sessionKey,
+              purpose: init.host!.purpose,
+              origin: init.host!.origin,
+              memory: init.host!.memory,
+              serveSleep: init.host!.serveSleep,
+              personaTransform: (text: string) => text.replaceAll("{instance_name}", getInstanceName()),
+            }),
+            turn: () => placeholder.hostTurn,
+          },
+        })
+      : null;
     // Constrained loader: no discovered project context (AGENTS), no
     // SYSTEM files, no skills, no prompt templates, no external extensions.
-    // The system prompt is exactly the role SOUL bundle. Pi's built-in
-    // file/shell tools stay off via noTools below; the declared tools are
-    // exactly the authorized abtars tools.
+    // The system prompt is exactly the host role prompt; the abmind Pi
+    // extension adds persona, recall and capture when memory applies.
     const loader = new factory.DefaultResourceLoader({
       cwd: this.cwd,
       agentDir: this.agentDir,
@@ -484,13 +522,13 @@ export class PiAgentSessionStore {
       noPromptTemplates: true,
       noThemes: true,
       noContextFiles: true,
-      // The only extension: abtars' classified-literal scrub (#1446). After a
-      // confidential memory_store, its literal is redacted from every later
-      // provider request of that execution.
-      extensionFactories: [{ name: "abtars-classified-scrub", factory: classifiedScrubExtension(placeholder) }],
+      extensionFactories: [
+        ...(extensionFactory !== null ? [{ name: "abmind-memory", factory: extensionFactory }] : []),
+        { name: "abtars-tool-authorization", factory: abtarsToolAuthorizationExtension(placeholder) },
+      ],
     });
     await loader.reload();
-    const customTools = this.buildCustomTools(placeholder, init.sandboxPolicy);
+    const customTools = this.buildCustomTools(placeholder, init.sandboxPolicy, extensionFactory !== null);
     const toolNames = customTools.map((t) => t.name).filter((n): n is string => typeof n === "string");
     const created = await factory.createAgentSession({
       cwd: this.cwd,
@@ -535,6 +573,7 @@ export class PiAgentSessionStore {
     record.authority.generation += 1;
     record.safety = turn.toolContext.safety;
     record.providerRequests = 0;
+    record.hostTurn = turn.host ?? { kind: "user", prompt: "" };
     // #1940: the registered tool set is session-scoped (sandbox allowlist at
     // creation), but authorization is per execution. Activate exactly the
     // tools this turn may present — sandbox plus contextual availability
@@ -833,14 +872,21 @@ function recordClassifiedStore(
   }
 }
 
-/** Inline Pi extension: redact the current execution's classified literals
- *  from each provider request's context (Pi's `context` hook). */
-export function classifiedScrubExtension(record: { safety: PiExecutionSafetyController | null }) {
-  return (pi: { on(event: "context", handler: (event: { messages: unknown[] }) => { messages: unknown[] } | undefined): void }): void => {
-    pi.on("context", (event) => {
-      const safety = record.safety;
-      if (!safety) return undefined;
-      return { messages: safety.scrubClassifiedLiterals(event.messages as never) };
+/** Inline Pi extension: abtars authorization applies to every tool call,
+ *  including extension-registered shared tools and Pi built-ins. */
+export function abtarsToolAuthorizationExtension(record: {
+  authority: PiAgentSessionToolAuthority;
+}) {
+  return (pi: { on(event: "tool_call", handler: (event: { toolName?: unknown }) => unknown): void }): void => {
+    pi.on("tool_call", (event) => {
+      const holder = record.authority.current;
+      if (!holder) return { block: true, reason: "no live turn authority" };
+      const name = typeof event.toolName === "string" ? event.toolName : "";
+      const toolDecision = checkTool(name, holder.sandboxPolicy);
+      if (!toolDecision.allowed) return { block: true, reason: toolDecision.reason ?? "tool not allowed" };
+      const availability = checkToolAvailability(name, holder);
+      if (!availability.allowed) return { block: true, reason: availability.reason ?? "tool unavailable" };
+      return undefined;
     });
   };
 }

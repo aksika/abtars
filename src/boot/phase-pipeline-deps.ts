@@ -265,7 +265,7 @@ export async function phasePipelineDeps(ctx: BootCtx): Promise<PhaseResult> {
     enqueueCron,
     requestShutdown: (code?: number) => ctx.requestShutdownWithCode(code ?? 0),
     sleepProgress: () => ctx.sleepHandle?.progress ?? null,
-    startSleep: (o) => {
+    startSleep: async (o) => {
       if (ctx.sleepHandle) return ctx.sleepHandle.startManual(o);
       if (ctx.sleepUnavailable) return ctx.sleepUnavailable;
       logWarn("sleep", "sleep handle absent without boot availability reason");

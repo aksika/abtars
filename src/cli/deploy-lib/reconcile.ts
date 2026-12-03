@@ -76,9 +76,6 @@ export function reconcile(templatesSrc: string, home: string): void {
   // --- Default pi delegation workspace (#1829) ---
   ensureDefaultPiWorkspace(home, seededPiExecutor);
 
-  // --- Seed sleep-cycle from template if absent (#1321) ---
-  seedSleepCycle(templatesSrc, home);
-
   // --- Legacy cleanup (remove old paths, idempotent) ---
   for (const rel of LEGACY_CLEANUP) {
     const p = join(home, rel);
@@ -86,38 +83,6 @@ export function reconcile(templatesSrc: string, home: string): void {
     rmSync(p, { recursive: true, force: true });
     logInfo(TAG, `Removed legacy: ${rel}`);
   }
-}
-
-/** Seed sleep-cycle from template if absent from the user tasks file (#1321). */
-function seedSleepCycle(templatesSrc: string, home: string): void {
-  const templatePath = join(templatesSrc, "tasks", "tasks.json");
-  if (!existsSync(templatePath)) return;
-  let sleepEntry: unknown;
-  try {
-    const raw = JSON.parse(readFileSync(templatePath, "utf-8"));
-    if (Array.isArray(raw)) sleepEntry = raw.find((e: unknown) => e !== null && typeof e === "object" && "id" in (e as Record<string, unknown>) && (e as Record<string, unknown>).id === "sleep-cycle");
-  } catch { /* skip */ }
-  if (!sleepEntry) return;
-
-  const tasksPath = join(home, "tasks", "tasks.json");
-  let entries: unknown[] = [];
-  try {
-    if (existsSync(tasksPath)) {
-      const raw = JSON.parse(readFileSync(tasksPath, "utf-8"));
-      if (Array.isArray(raw)) entries = raw;
-    }
-  } catch (err) {
-    logInfo(TAG, `tasks.json unreadable — skipping sleep-cycle seed: ${err instanceof Error ? err.message : String(err)}`);
-    return;
-  }
-
-  const exists = entries.some(e => typeof e === "object" && e !== null && (e as { id?: string }).id === "sleep-cycle");
-  if (exists) return;
-
-  entries.push(sleepEntry);
-  mkdirSync(dirname(tasksPath), { recursive: true });
-  writeFileSync(tasksPath, JSON.stringify(entries, null, 2), "utf-8");
-  logInfo(TAG, "Seeded sleep-cycle from template");
 }
 
 /** Recursively list all files under a directory. */

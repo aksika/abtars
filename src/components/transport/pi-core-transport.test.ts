@@ -527,14 +527,7 @@ describe("PiCoreTransport", () => {
     expect((t as unknown as Record<string, unknown>).activeSlot).toBeNull();
   });
 
-  async function warmMainSoulImports(): Promise<void> {
-    // The Main SOUL fetch lazily imports these; warm them so the queued-turn
-    // helper's microtask polling sees the prompt.
-    await import("../soul-bundle.js");
-    await import("../user-registry.js");
-  }
-
-  function mainTransport(runtime: { state: string; assembleSessionContext: (input: unknown) => Promise<unknown> }) {
+  function mainTransport(runtime: { state: string; assembleSessionContext?: (input: unknown) => Promise<unknown> }) {
     return new PiCoreTransport({
       role: "main",
       systemPrompt: "",
@@ -550,37 +543,21 @@ describe("PiCoreTransport", () => {
     return loader.options.systemPrompt;
   }
 
-  it("#1940 R3: a new Main session gets abmind's complete SOUL bundle as its system prompt, once", async () => {
-    const assembleSessionContext = vi.fn(async () => ({
-      soulBundle: { soul: "SOUL-1940", profile: "PROFILE-1940", notes: "NOTES-1940", memoryTools: "TOOLS-1940", coreFacts: "FACTS-1940" },
-    }));
-    await warmMainSoulImports();
+  it("#1975: Main gets abtars' host prompt; abmind's persona is the extension's job", async () => {
+    const assembleSessionContext = vi.fn();
     const t = mainTransport({ state: "ready", assembleSessionContext });
     await t.initialize();
     await sendWithQueuedTurn(t, "sess_a", "hi", { text: "one" }, { sessionType: "A" });
     await sendWithQueuedTurn(t, "sess_a", "again", { text: "two" }, { sessionType: "A" });
     expect(FakeAgentSessionStore.created).toHaveLength(1);
-    expect(assembleSessionContext).toHaveBeenCalledTimes(1);
-    const prompt = createdSystemPrompt(0);
-    for (const marker of ["SOUL-1940", "PROFILE-1940", "NOTES-1940", "TOOLS-1940", "FACTS-1940"]) {
-      expect(prompt).toContain(marker);
-    }
+    expect(assembleSessionContext).not.toHaveBeenCalled();
+    expect(createdSystemPrompt(0).trim()).not.toBe("");
   });
 
-  it("#1940 R3: with ready memory a failed SOUL fetch fails session creation visibly", async () => {
-    const t = mainTransport({ state: "ready", assembleSessionContext: async () => { throw new Error("abmind down"); } });
-    await t.initialize();
-    await expect(t.sendPrompt("sess_a", "hi", undefined, { sessionType: "A" })).rejects.toThrow(/abmind down/);
-    expect(FakeAgentSessionStore.created).toHaveLength(0);
-  });
-
-  it("#1940 R1/R3: without ready memory Main runs on the minimal bundle, never Pi's default prompt", async () => {
-    const assembleSessionContext = vi.fn();
-    await warmMainSoulImports();
-    const t = mainTransport({ state: "unavailable", assembleSessionContext });
+  it("#1975: without ready memory Main still runs on the minimal fallback prompt", async () => {
+    const t = mainTransport({ state: "unavailable" });
     await t.initialize();
     await sendWithQueuedTurn(t, "sess_a", "hi", { text: "ok" }, { sessionType: "A" });
-    expect(assembleSessionContext).not.toHaveBeenCalled();
     expect(createdSystemPrompt(0).trim()).not.toBe("");
   });
 

@@ -301,6 +301,13 @@ export interface SpinSessionSpec {
     rawUserText: string;
     volatileBlocks: ReadonlyArray<{ kind: string; content: string }>;
   };
+  /** #1975: host facts for the Pi extension's memory hooks. */
+  hostTurn?: {
+    kind: "user" | "scheduled" | "synthetic";
+    rawText: string;
+    memory: boolean;
+    recallObserver?: (packet: import("./abmind-client-contract.js").OwnedRecallPacketLike) => void;
+  };
   // NOTE: no `stream` field. Streaming is a transport property
   // (transport.onIntermediateResponse / onToolCallStart / onSegmentBreak) that the
   // PIPELINE sets before calling spin() and resets in its finally — Spin never touches it.

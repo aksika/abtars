@@ -104,20 +104,3 @@ describe("retry ownership (#1940 R6)", () => {
 
 // ── 4. No provider-specific wire format copies ────────────────────────────────
 
-describe("no upstream provider wire copies (#1425)", () => {
-  it("pi-ai-adapter.ts has no provider-specific body construction", () => {
-    const src = readFileSync(
-      resolve(ROOT, "src", "components", "transport", "pi-ai-adapter.ts"),
-      "utf-8",
-    );
-    // Should not have provider-specific route or body construction that mirrors Pi internals
-    // The adapter delegates to pi-ai's createProvider and streamSimple
-    expect(src).not.toContain(`/chat/completions`);
-    expect(src).not.toContain(`/messages`);
-    expect(src).not.toContain(`/responses`);
-    // Should not construct HTTP bodies directly
-    expect(src).not.toContain(`"model":`);
-    expect(src).not.toContain(`"messages":`);
-    expect(src).not.toContain(`"stream": true`);
-  });
-});

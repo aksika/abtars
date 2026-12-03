@@ -107,6 +107,12 @@ export interface AbmindSleepRuntimeLike {
   close(leaseId: string, idempotencyKey?: string): Promise<{ status: string }>;
 }
 
+/** Structural slice of the owned recall packet a host observer receives. */
+export interface OwnedRecallPacketLike {
+  text: string;
+  items: Array<{ ref: unknown }>;
+}
+
 export interface SleepStatusLastLike {
   runId?: string;
   attemptedAt: number;

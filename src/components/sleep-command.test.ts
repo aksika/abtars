@@ -143,25 +143,23 @@ describe("/sleep commands", () => {
     expect(reply).toContain("already running");
   });
 
-  it("#1975: /sleep now reports another harness serving sleep distinctly", async () => {
+  it("#1975: /sleep now reports a daemon-unavailable reason", async () => {
     const ctx = makeCtx({
-      startSleep: vi.fn().mockReturnValue({
-        status: "accepted",
-        admission: Promise.resolve({ status: "rejected", code: "served_elsewhere", reason: "sleep is already running elsewhere" }),
-      }),
+      startSleep: vi.fn().mockReturnValue({ status: "unavailable", code: "daemon_not_connected", reason: "daemon down" }),
     });
     await handleCommand("/sleep now", ctx);
     const reply = (ctx.reply as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string;
-    expect(reply).toBe("😴 Sleep is already running elsewhere.");
+    expect(reply).toContain("daemon down");
   });
 
-  it("does not claim a cycle started when an accepted handle has no daemon admission", async () => {
-    const ctx = makeCtx({ startSleep: vi.fn().mockReturnValue({ status: "accepted" }) });
+  it("reports a started cycle when the daemon accepts", async () => {
+    const ctx = makeCtx({
+      startSleep: vi.fn().mockReturnValue({ status: "accepted", completion: Promise.resolve({ status: "completed", failedSteps: [] }) }),
+    });
     await handleCommand("/sleep now", ctx);
     const reply = (ctx.reply as ReturnType<typeof vi.fn>).mock.calls[0]?.[0] as string;
-    expect(reply).toContain("daemon admission missing");
-    expect(reply).toContain("invalid_response");
-    expect(reply).not.toContain("Full sleep cycle started");
+    expect(reply).toContain("Full sleep cycle started");
+    expect(reply).not.toContain("invalid_response");
   });
 
   it("/sleep now reports unavailable when startSleep is not wired (sleep capability disabled)", async () => {
