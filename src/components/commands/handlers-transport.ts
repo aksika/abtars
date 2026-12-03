@@ -125,9 +125,7 @@ export async function handleModels(text: string, ctx: CommandContext): Promise<b
   // and bounded — a failed refresh keeps the previous snapshot and never
   // blocks the command.
   {
-    const { refreshPiCatalog } = await import("../transport/pi-catalog.js");
     const { refreshPiRuntime } = await import("../transport/pi-runtime.js");
-    await refreshPiCatalog();
     await refreshPiRuntime();
   }
 

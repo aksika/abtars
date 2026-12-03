@@ -41,7 +41,7 @@ import { ProviderExecutionError, terminalFailureCodeFor } from "./provider-failu
 import type { PiCoreToolContext } from "./pi-core-tools.js";
 import { recordDeliveredRecall } from "../answer-evidence.js";
 import type { ModelCandidate } from "./model-candidates.js";
-import { mapProviderName } from "./pi-catalog.js";
+import { mapProviderName } from "./pi-runtime.js";
 import type { ReasoningEffort } from "./kiro-transport.js";
 
 const TAG = "pi-agent-session-store";
@@ -93,6 +93,7 @@ export interface PiAgentSessionLike {
   followUp(text: string, images?: unknown, options?: Record<string, unknown>): void;
   setModel(model: unknown, options?: Record<string, unknown>): Promise<void>;
   setThinkingLevel(level: unknown, options?: Record<string, unknown>): void;
+  readonly thinkingLevel: string;
   compact(customInstructions?: string): Promise<unknown>;
   getActiveToolNames(): string[];
   /** #1940: restore per-turn exact declarations (sandbox + availability). */
@@ -695,6 +696,13 @@ export class PiAgentSessionStore {
     const record = this.live.get(sessionKey);
     if (!record) throw new Error(`Cannot setThinkingLevel — no live AgentSession for ${sessionKey}`);
     record.session.setThinkingLevel(level);
+  }
+
+  /** Effective level after Pi's own model-capability clamp. */
+  thinkingLevelFor(sessionKey: string): string {
+    const record = this.live.get(sessionKey);
+    if (!record) throw new Error(`No live AgentSession for ${sessionKey}`);
+    return record.session.thinkingLevel;
   }
 
   /**

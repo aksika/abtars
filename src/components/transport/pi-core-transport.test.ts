@@ -3,10 +3,8 @@
 // factory — deterministically, regardless of host Pi installation.
 // Real-Pi integration coverage lives in the Pi production lanes.
 
-import { describe, it, expect, vi, beforeEach, beforeAll } from "vitest";
-import { clampThinkingLevel } from "@earendil-works/pi-ai";
+import { describe, it, expect, vi, beforeEach } from "vitest";
 import { PiCoreTransport, extractAssistantText } from "./pi-core-transport.js";
-import { ensurePiThinkingClamp } from "./pi-ai-adapter.js";
 import type { ModelCandidate } from "./model-candidates.js";
 import type { PiAgentSessionFactoryLoader } from "./pi-agent-session-store.js";
 
@@ -27,6 +25,7 @@ class FakeAgentSession {
   followedUp: string[] = [];
   private listeners = new Set<(event: { type: string } & Record<string, unknown>) => void>();
   streaming = false;
+  thinkingLevel = "off";
 
   subscribe(listener: (event: { type: string } & Record<string, unknown>) => void): () => void {
     this.listeners.add(listener);
@@ -88,8 +87,9 @@ class FakeAgentSession {
     this.calls.push("setModel");
   }
 
-  setThinkingLevel(): void {
+  setThinkingLevel(level: string): void {
     this.calls.push("setThinkingLevel");
+    this.thinkingLevel = level;
   }
 
   async compact(): Promise<unknown> {
@@ -291,9 +291,9 @@ describe("PiCoreTransport", () => {
       const onReady = vi.fn();
       t.onReady = onReady;
       vi.mocked(validatePiRuntimeContract).mockRejectedValueOnce(
-        new PiRuntimeContractError("Pi runtime contract incompatible (0.84.0; pi-ai; missing createProvider).", {
-          component: "pi-ai",
-          capability: "createProvider",
+        new PiRuntimeContractError("Pi runtime contract incompatible (0.84.0; pi-coding-agent; missing createAgentSession).", {
+          component: "pi-coding-agent",
+          capability: "createAgentSession",
         }),
       );
       await expect(t.initialize()).rejects.toThrow(PiRuntimeContractError);
@@ -306,9 +306,9 @@ describe("PiCoreTransport", () => {
       const onReady = vi.fn();
       t.onReady = onReady;
       vi.mocked(validatePiRuntimeContract).mockRejectedValueOnce(
-        new PiRuntimeContractError("Pi runtime contract incompatible (0.84.0; openai-completions; missing streamSimple).", {
-          component: "openai-completions",
-          capability: "streamSimple",
+        new PiRuntimeContractError("Pi runtime contract incompatible (0.84.0; pi-coding-agent; missing DefaultResourceLoader).", {
+          component: "pi-coding-agent",
+          capability: "DefaultResourceLoader",
         }),
       );
       await expect(t.initialize()).rejects.toThrow(PiRuntimeContractError);
@@ -650,15 +650,6 @@ describe("extractAssistantText", () => {
 
 
 describe("#1619 reasoning effort (session-scoped)", () => {
-  // #1746: resolveCandidateModel reads pi's clamp from the runtime slot now.
-  // Production populates it at boot and in the contract probe; these tests do
-  // the same with pi's real function so the constructor-time clamp is
-  // exercised as shipped (the pi-installation mock above is "absent", so the
-  // slot is fed the already-loaded module directly).
-  beforeAll(async () => {
-    await ensurePiThinkingClamp({ clampThinkingLevel });
-  });
-
   it("initializes requested effort from effort-style thinking config; off otherwise", () => {
     const t = makeTransport();
     const status = t.getRuntimeStatus();
@@ -672,28 +663,21 @@ describe("#1619 reasoning effort (session-scoped)", () => {
     expect(withConfig.getRuntimeStatus().reasoning).toBe("medium");
   });
 
-  it("clamps an effort-style configured default before the first turn", () => {
+  it("publishes the configured effort before the first session exists", () => {
     const withConfig = new PiCoreTransport({
       role: "main",
       systemPrompt: "",
       candidate: { ...makeCandidates()[0]!, thinking: { style: "effort", default: "xhigh" } },
       sandboxPolicy: { allowedTools: ["*"], allowedRead: ["*"], allowedWrite: ["*"], canExecuteBash: true },
     });
-    expect(withConfig.getRuntimeStatus().reasoning).toBe("high");
-    expect(withConfig.getRuntimeStatus().reasoningRequested).toBe("xhigh");
+    expect(withConfig.getRuntimeStatus().reasoning).toBe("xhigh");
+    expect(withConfig.getRuntimeStatus().reasoningRequested).toBeUndefined();
   });
 
-  it("setReasoningEffort stores requested and reports the Pi-clamped effective value", () => {
+  it("setReasoningEffort stores the requested level until a live session clamps it", () => {
     const t = makeTransport();
     const state = t.setReasoningEffort("high");
     expect(state).toEqual({ requested: "high", effective: "high" });
-  });
-
-  it("clamps xhigh to the custom model's supported maximum (Pi authoritative)", () => {
-    const t = makeTransport();
-    const state = t.setReasoningEffort("xhigh");
-    expect(state.requested).toBe("xhigh");
-    expect(state.effective).toBe("high");
   });
 
   it("off is a real level and disables reasoning", () => {
@@ -702,15 +686,12 @@ describe("#1619 reasoning effort (session-scoped)", () => {
     expect(state.effective).toBe("off");
   });
 
-  it("runtime status publishes effective reasoning and requested when clamped", () => {
+  it("runtime status publishes requested effort when no live session clamps it", () => {
     const t = makeTransport();
     t.setReasoningEffort("xhigh");
     const status = t.getRuntimeStatus();
-    expect(status.reasoning).toBe("high");
-    expect(status.reasoningRequested).toBe("xhigh");
-    t.setReasoningEffort("high");
-    const aligned = t.getRuntimeStatus();
-    expect(aligned.reasoningRequested).toBeUndefined();
+    expect(status.reasoning).toBe("xhigh");
+    expect(status.reasoningRequested).toBeUndefined();
   });
 
   it("resetSession retains requested effort but clears measured context", async () => {

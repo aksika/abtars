@@ -16,7 +16,6 @@ import { describe, it, expect, vi, beforeAll, afterAll, beforeEach } from "vites
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { clampThinkingLevel } from "@earendil-works/pi-ai";
 
 const { resolveAgentMock, loadTransportStructuredMock, createAgentTransportMock, readAndClearAcpPidsMock } = vi.hoisted(() => ({
   resolveAgentMock: vi.fn(),
@@ -29,7 +28,6 @@ vi.mock("../components/transport-config.js", async (importOriginal) => {
   const actual = await importOriginal<typeof import("../components/transport-config.js")>();
   return {
     ...actual,
-    anyApiProviderConfigured: () => false,
     resolveAgent: (...args: unknown[]) => resolveAgentMock(...args),
     getEnvFallback: () => ({
       model: "fb-model", provider: "fb-provider", providerName: "fb",
@@ -77,7 +75,6 @@ import { createBootCtx, type BootCtx } from "./context.js";
 import { PiCoreTransport } from "../components/transport/pi-core-transport.js";
 import { PiRuntimeContractError, validatePiRuntimeContract } from "../components/transport/pi-runtime-contract.js";
 import { formatPiPinnedInstallCommand } from "../config/pi-compatibility.js";
-import * as piAiAdapter from "../components/transport/pi-ai-adapter.js";
 import type { IKiroTransport } from "../components/transport/kiro-transport.js";
 
 const TEST_MODEL = "test-model";
@@ -158,14 +155,14 @@ describe("transport readiness contract (#1573)", () => {
   it("initial boot rejects the api route with the typed bounded error and leaves no transport installed", async () => {
     const ctx = makeBootCtx();
     vi.mocked(validatePiRuntimeContract).mockRejectedValueOnce(
-      new PiRuntimeContractError("Pi runtime contract incompatible (0.84.0; pi-ai; missing createProvider).", {
-        component: "pi-ai", capability: "createProvider",
+      new PiRuntimeContractError("Pi runtime contract incompatible (0.84.0; pi-coding-agent; missing createAgentSession).", {
+        component: "pi-coding-agent", capability: "createAgentSession",
       }),
     );
     const error = await phaseTransport(ctx).catch((err: unknown) => err);
     expect(error).toBeInstanceOf(PiRuntimeContractError);
     const contractError = error as PiRuntimeContractError;
-    expect(contractError.component).toBe("pi-ai");
+    expect(contractError.component).toBe("pi-coding-agent");
     expect(contractError.remediationCommand).toBe(formatPiPinnedInstallCommand());
     expect(ctx.transport).toBeNull();
   });
@@ -173,8 +170,8 @@ describe("transport readiness contract (#1573)", () => {
   it("rejects with the bounded error when a compatible installation is probed on the api route", async () => {
     const ctx = makeBootCtx();
     vi.mocked(validatePiRuntimeContract).mockRejectedValueOnce(
-      new PiRuntimeContractError("Pi runtime contract incompatible (0.84.0; openai-completions; missing streamSimple).", {
-        component: "openai-completions", capability: "streamSimple",
+      new PiRuntimeContractError("Pi runtime contract incompatible (0.84.0; pi-coding-agent; missing DefaultResourceLoader).", {
+        component: "pi-coding-agent", capability: "DefaultResourceLoader",
       }),
     );
     await expect(buildTransport(ctx)).rejects.toThrow(PiRuntimeContractError);
@@ -188,8 +185,8 @@ describe("transport readiness contract (#1573)", () => {
     const destroySpy = vi.spyOn(PiCoreTransport.prototype, "destroy").mockImplementation(() => {});
     try {
       vi.mocked(validatePiRuntimeContract).mockRejectedValueOnce(
-        new PiRuntimeContractError("Pi runtime contract incompatible (0.84.0; pi-ai; missing createProvider).", {
-          component: "pi-ai", capability: "createProvider",
+        new PiRuntimeContractError("Pi runtime contract incompatible (0.84.0; pi-coding-agent; missing createAgentSession).", {
+          component: "pi-coding-agent", capability: "createAgentSession",
         }),
       );
       const result = await buildTransport(ctx);
@@ -248,8 +245,8 @@ describe("transport readiness contract (#1573)", () => {
     sessions.registerMasterSession({ userId: "test-master", chatId: 1, platform: "telegram", transport: oldTransport });
     const masterId = sessions.getActiveSession("test-master", "telegram").id;
     vi.mocked(validatePiRuntimeContract).mockRejectedValueOnce(
-      new PiRuntimeContractError("Pi runtime contract incompatible (0.84.0; openai-responses; missing stream).", {
-        component: "openai-responses", capability: "stream",
+      new PiRuntimeContractError("Pi runtime contract incompatible (0.84.0; pi-coding-agent; missing DefaultResourceLoader).", {
+        component: "pi-coding-agent", capability: "DefaultResourceLoader",
       }),
     );
     const result = await rebuildTransport(ctx);
@@ -295,27 +292,5 @@ describe("transport readiness contract (#1573)", () => {
     const attached = resolveAttachedTransport({ sessionManager: sessions, sessionKey: masterId, transport: oldTransport } as never);
     expect(attached).toBe(ctx.transport);
     expect(attached.getRuntimeStatus?.()).toMatchObject({ provider: "test-provider", model: TEST_MODEL });
-  });
-
-  it("preloads Pi's clamp before a rebuild constructs the replacement transport", async () => {
-    const ctx = makeBootCtx();
-    resolveAgentMock.mockReturnValue({
-      ...validResolvedAgent(),
-      provider: { ...validResolvedAgent().provider, thinking: { style: "effort", default: "xhigh" } },
-    });
-    const actualEnsure = piAiAdapter.ensurePiThinkingClamp;
-    const ensureSpy = vi.spyOn(piAiAdapter, "ensurePiThinkingClamp").mockImplementation(async () => {
-      await actualEnsure({ clampThinkingLevel });
-    });
-    try {
-      await expect(rebuildTransport(ctx)).resolves.toBe("ran");
-      expect(ensureSpy).toHaveBeenCalledTimes(1);
-      const replacement = ctx.transport;
-      if (!replacement) throw new Error("rebuild did not install a transport");
-      expect(replacement.getRuntimeStatus!().reasoning).toBe("high");
-      expect(replacement.getRuntimeStatus!().reasoningRequested).toBe("xhigh");
-    } finally {
-      ensureSpy.mockRestore();
-    }
   });
 });

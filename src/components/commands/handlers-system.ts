@@ -431,8 +431,8 @@ export async function handleUsage(_text: string, ctx: CommandContext): Promise<b
   // #1311 C6: cache-aware cost resolver. Pi catalog rates (4-component) when warmed; else models.json.
   // `e.in` is cache-inclusive (R1: prompt_tokens = uncached input + cacheRead + cacheWrite), so on the
   // pi path we price the UNCACHED remainder at input rate + cacheRead/cacheWrite at their own rates.
-  const { piCostRatesByModel } = await import("../transport/pi-catalog.js");
-  const piRates = piCostRatesByModel();
+  const { piCostRatesByModel } = await import("../transport/pi-runtime.js");
+  const piRates = await piCostRatesByModel();
   const costOf = (e: { model: string; in: number; out: number; cacheRead?: number; cacheWrite?: number }): number => {
     const pi = piRates?.get(e.model);
     if (pi) {

@@ -9,9 +9,23 @@
  * no Main inheritance, no rotation. `candidateKey()` (model@endpoint) remains
  * the telemetry/attribution identity.
  */
-import type { ApiFormat, PiAiCandidate } from "./pi-ai-adapter.js";
-
 export type CandidateSource = "primary";
+
+/** abtars-side API family for a configured provider. */
+export type ApiFormat = "chat" | "responses" | "anthropic";
+
+/** Thinking configuration carried by a candidate (provider config shape). */
+export type CandidateThinking =
+  | { style: "default" }
+  | { style: "effort"; default: "off" | "low" | "medium" | "high" | "xhigh" }
+  | { style: "extended"; default: number };
+
+/** Legacy chat-completions tool call shape used by the ACP/tmux routes. */
+export type LegacyToolCall = {
+  id: string;
+  type: "function";
+  function: { name: string; arguments: string };
+};
 
 /** Secret-free identity + context needed to rebuild a candidate. */
 export interface CandidateSpec {
@@ -25,7 +39,7 @@ export interface CandidateSpec {
    *  Pi-managed candidate carries no apiKey; dispatch resolves auth from Pi's
    *  configured runtime at request time. */
   authSource?: "pi";
-  thinking?: PiAiCandidate["thinking"];
+  thinking?: CandidateThinking;
   /** #1770: resolved max output tokens (pi catalog wins, models.json floor).
    *  Threaded from ResolvedAgent at construction; resolveCandidateModel falls
    *  back to a live pi-catalog lookup when absent. Optional so ad-hoc and

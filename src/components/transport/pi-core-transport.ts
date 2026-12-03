@@ -7,7 +7,6 @@ import { createPiExecutionSafetyController } from "./pi-core-safety.js";
 import type { PiCoreToolContext } from "./pi-core-tools.js";
 import type { SandboxPolicy } from "../tool-sandbox.js";
 import type { OutputObserver } from "../session-output-feed.js";
-import { resolveCandidateModel } from "./pi-ai-adapter.js";
 import { PiCoreToolExecutionError, buildTerminalDiagnostic, shouldThrowAfterToolFailure } from "./tool-failure-diagnostic.js";
 import type { ToolFailureDiagnosticV1 } from "./tool-failure-diagnostic.js";
 import { ProviderExecutionError } from "./provider-failure.js";
@@ -149,10 +148,10 @@ export class PiCoreTransport implements IKiroTransport {
     this.requestedEffort = primary?.thinking?.style === "effort"
       ? primary.thinking.default
       : "off";
-    // The configured default is subject to the same Pi capability clamp as a
-    // live `/effort` change. Without this, status can claim xhigh before the
-    // first turn even though the initial model will actually run at high.
-    this.effectiveEffort = resolveCandidateModel(primary, this.requestedEffort, false).effective;
+    // The configured default is requested as-is. Pi clamps it when the live
+    // AgentSession is created or when setThinkingLevel runs; abtars does not
+    // duplicate Pi's per-model capability table.
+    this.effectiveEffort = this.requestedEffort;
   }
 
   get isReady(): boolean { return this._isReady; }
@@ -178,17 +177,18 @@ export class PiCoreTransport implements IKiroTransport {
    */
   setReasoningEffort(level: ReasoningEffort): ReasoningEffortState {
     this.requestedEffort = level;
-    const primary = this.config.candidate;
-    const resolved = resolveCandidateModel(primary, level, false);
-    this.effectiveEffort = resolved.effective;
+    let effective: ReasoningEffort = level;
     if (this.agentSessions) {
       for (const key of this.agentSessions.sessionKeys()) {
         try {
-          this.agentSessions.setThinkingLevel(key, resolved.effective);
+          this.agentSessions.setThinkingLevel(key, level);
+          // Pi clamps against the live model; read the value it applied.
+          effective = this.agentSessions.thinkingLevelFor(key) as ReasoningEffort;
         } catch { /* best effort; next ensureSession carries it */ }
       }
     }
-    return { requested: level, effective: resolved.effective };
+    this.effectiveEffort = effective;
+    return { requested: level, effective };
   }
 
   /** #1619: clear measured context usage (reset/compaction). */
@@ -252,12 +252,14 @@ export class PiCoreTransport implements IKiroTransport {
     primary.model = model;
     if (endpoint) primary.endpoint = endpoint;
     if (maxContext) primary.maxContext = maxContext;
-    this.effectiveEffort = resolveCandidateModel(primary, this.requestedEffort, false).effective;
     if (this.agentSessions) {
       const switched = this.agentSessions.modelForSwitch(primary);
       for (const key of this.agentSessions.sessionKeys()) {
         try {
           await this.agentSessions.setModel(key, switched);
+          // Re-apply the requested effort so Pi clamps it to the new model.
+          this.agentSessions.setThinkingLevel(key, this.requestedEffort);
+          this.effectiveEffort = this.agentSessions.thinkingLevelFor(key) as ReasoningEffort;
         } catch { /* best effort; next turn resolves again */ }
       }
     }
@@ -396,12 +398,10 @@ export class PiCoreTransport implements IKiroTransport {
   }
 
   /**
-   * #1573: single readiness gate. Probes the complete executable runtime
-   * contract (agent-core methods, pi-ai createProvider, every configured API
-   * family) before `_isReady` flips or `onReady` fires. A rejection leaves the
-   * transport unready with no cached verdict, so a later explicit
-   * initialization after the operator repairs Pi probes again. Concurrent
-   * callers share one in-flight probe.
+   * #1573: single readiness gate for the AgentSession factory surface.
+   * A rejection leaves the transport unready with no cached verdict, so a
+   * later explicit initialization after the operator repairs Pi probes again.
+   * Concurrent callers share one in-flight probe.
    */
   async initialize(): Promise<void> {
     if (this._isReady) return;
@@ -415,7 +415,7 @@ export class PiCoreTransport implements IKiroTransport {
 
   private async runInitialization(): Promise<void> {
     const { validatePiRuntimeContract } = await import("./pi-runtime-contract.js");
-    await validatePiRuntimeContract([this.config.candidate]);
+    await validatePiRuntimeContract();
     this._isReady = true;
     this.onReady?.();
   }

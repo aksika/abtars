@@ -10,9 +10,24 @@
 import type { ModelRuntime } from "@earendil-works/pi-coding-agent";
 import { logInfo, logWarn } from "../logger.js";
 import { loadPiModule, resolvePiInstallation } from "../pi-installation.js";
-import { mapProviderName } from "./pi-catalog.js";
 
 const TAG = "pi-runtime";
+
+/** pi-ai's built-in provider ids. abtars provider names map by identity. */
+const KNOWN_PI_PROVIDERS = new Set<string>([
+  "amazon-bedrock", "ant-ling", "anthropic", "google", "google-vertex", "openai",
+  "azure", "openai-codex", "nvidia", "deepseek", "github-copilot", "xai",
+  "groq", "cerebras", "openrouter", "vercel-ai-gateway", "zai", "zai-coding-cn", "mistral",
+  "minimax", "minimax-cn", "moonshotai", "moonshotai-cn", "huggingface", "fireworks",
+  "together", "baseten", "opencode", "opencode-go", "kimi-coding", "cloudflare-workers-ai",
+  "cloudflare-ai-gateway", "radius", "qwen-token-plan", "qwen-token-plan-cn", "qwen-token-plan-individual",
+  "xiaomi", "xiaomi-token-plan-cn", "xiaomi-token-plan-ams", "xiaomi-token-plan-sgp",
+]);
+
+/** Map an abtars provider name to a Pi provider id, or null for custom gateways. */
+export function mapProviderName(name: string): string | null {
+  return KNOWN_PI_PROVIDERS.has(name) ? name : null;
+}
 
 export type PiAuthState = "usable" | "needs-login" | "unconfigured";
 
@@ -106,11 +121,11 @@ async function rebuildPiRuntime(): Promise<boolean> {
 }
 
 /**
- * Menu-side model list for a Pi-managed provider (#1875): the runtime's
- * composed catalog (installed builtins + local models store + Pi models.json)
- * after a refresh, so the picker offers exactly what dispatch accepts.
- * Best-effort: returns null when the provider is unmapped or the runtime is
- * unavailable — callers fall back to the static pi-ai catalog. Never throws.
+ * Menu-side model list for a provider (#1875): the runtime's composed catalog
+ * (installed builtins + local models store + Pi models.json) after a refresh,
+ * so the picker offers exactly what dispatch accepts. Best-effort: returns
+ * null when the provider is unmapped or the runtime is unavailable — callers
+ * fall back to models.json. Never throws.
  */
 export async function piRuntimeModelsForProvider(
   providerName: string,
@@ -126,8 +141,35 @@ export async function piRuntimeModelsForProvider(
       contextWindow: m.contextWindow,
     }));
   } catch (err) {
-    // Unavailable is not fatal for the picker — it falls back to the static catalog.
+    // Unavailable is not fatal for the picker — it falls back to models.json.
     logWarn(TAG, `Pi runtime model list failed for "${providerName}" — using static catalog: ${err instanceof Error ? err.message : String(err)}`);
+    return null;
+  }
+}
+
+/**
+ * Cache-aware cost rates for /usage, keyed by model id. Pi owns pricing and
+ * knows the four rate components; models.json is the fallback when the
+ * runtime is unavailable. Best-effort and never throws.
+ */
+export async function piCostRatesByModel(): Promise<Map<string, {
+  input: number; output: number; cacheRead: number; cacheWrite: number;
+}> | null> {
+  const runtime = await loadRuntime();
+  if (!runtime) return null;
+  try {
+    const rates = new Map<string, { input: number; output: number; cacheRead: number; cacheWrite: number }>();
+    for (const model of runtime.getModels()) {
+      rates.set(model.id, {
+        input: model.cost.input,
+        output: model.cost.output,
+        cacheRead: model.cost.cacheRead,
+        cacheWrite: model.cost.cacheWrite,
+      });
+    }
+    return rates;
+  } catch (err) {
+    logWarn(TAG, `Pi runtime cost rates failed — using models.json: ${err instanceof Error ? err.message : String(err)}`);
     return null;
   }
 }

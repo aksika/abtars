@@ -18,7 +18,8 @@ import { createPiExecutionSafetyController } from "./pi-core-safety.js";
 import type { PiCoreToolContext } from "./pi-core-tools.js";
 import { ProviderExecutionError } from "./provider-failure.js";
 
-interface FakeSession extends PiAgentSessionLike {
+interface FakeSession extends Omit<PiAgentSessionLike, "thinkingLevel"> {
+  thinkingLevel: string;
   emit(event: { type: string } & Record<string, unknown>): void;
   setStreaming(value: boolean): void;
   calls: string[];
@@ -71,8 +72,10 @@ function makeFakeSession(toolNames: string[] = []): FakeSession {
     async setModel(): Promise<void> {
       calls.push("setModel");
     },
-    setThinkingLevel(): void {
+    thinkingLevel: "off",
+    setThinkingLevel(level: string): void {
       calls.push("setThinkingLevel");
+      this.thinkingLevel = level;
     },
     async compact(): Promise<unknown> {
       calls.push("compact");

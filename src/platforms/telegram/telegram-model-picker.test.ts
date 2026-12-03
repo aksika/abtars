@@ -6,7 +6,6 @@
 import { describe, it, expect, beforeEach, vi } from "vitest";
 
 const MOCK_getModelsForProvider = vi.fn();
-const MOCK_modelsForProviderSync = vi.fn();
 const MOCK_writeTransportConfig = vi.fn();
 const MOCK_piRuntimeModelsForProvider = vi.fn();
 const MOCK_isPiManagedModelKnown = vi.fn();
@@ -50,14 +49,6 @@ vi.mock("../../components/transport-config.js", () => ({
   formatValidationError: () => "",
 }));
 
-vi.mock("../../components/transport/pi-catalog.js", () => ({
-  modelsForProviderSync: MOCK_modelsForProviderSync,
-  mapProviderName: (name: string) => (["openrouter", "codex", "opencode-go"].includes(name) ? name : null),
-  logUnmappedProviderOnce: vi.fn(),
-  // #1875: picker entry refreshes before building lists — no-op in these tests.
-  refreshPiCatalog: vi.fn(async () => null),
-}));
-
 vi.mock("../../components/transport/pi-runtime.js", () => ({
   // #1875: picker entry refreshes before building lists — no-op in these tests.
   refreshPiRuntime: vi.fn(async () => true),
@@ -91,7 +82,6 @@ const CATALOG_OR_LARGE = Array.from({ length: 256 }, (_, i) => ({
 describe("telegram-model-picker (#1320)", () => {
   beforeEach(() => {
     MOCK_getModelsForProvider.mockReset();
-    MOCK_modelsForProviderSync.mockReset();
     MOCK_writeTransportConfig.mockReset();
     MOCK_piRuntimeModelsForProvider.mockReset();
     MOCK_isPiManagedModelKnown.mockReset();
@@ -119,7 +109,7 @@ describe("telegram-model-picker (#1320)", () => {
 
   describe("mprov:agent:provider — tiered entries (#1320)", () => {
     it("small pi-catalog (<=20) → use pi list directly", async () => {
-      MOCK_modelsForProviderSync.mockReturnValue([
+      MOCK_piRuntimeModelsForProvider.mockResolvedValue([
         { id: "alpha", cost: { input: 0, output: 0 } },
         { id: "beta", cost: { input: 1, output: 2 } },
       ]);
@@ -138,7 +128,7 @@ describe("telegram-model-picker (#1320)", () => {
     });
 
     it("large pi-catalog (>50) → use curated models.json, filtered against pi-ai catalog", async () => {
-      MOCK_modelsForProviderSync.mockReturnValue(CATALOG_OR_LARGE);
+      MOCK_piRuntimeModelsForProvider.mockResolvedValue(CATALOG_OR_LARGE);
       MOCK_getModelsForProvider.mockReturnValue([
         { id: "vendor/cat-model-5", entry: { rank: 1, cost: { input: 1, output: 2 } } },
         { id: "vendor/cat-model-3", entry: { rank: 2, cost: { input: 0, output: 0 } } },
@@ -160,7 +150,7 @@ describe("telegram-model-picker (#1320)", () => {
     });
 
     it("non-pi provider (pi catalog null) → curated list unvalidated", async () => {
-      MOCK_modelsForProviderSync.mockReturnValue(null);
+      MOCK_piRuntimeModelsForProvider.mockResolvedValue(null);
       MOCK_getModelsForProvider.mockReturnValue([
         { id: "custom-model", entry: { rank: 2, cost: { input: 1, output: 2 } } },
       ]);
@@ -176,7 +166,7 @@ describe("telegram-model-picker (#1320)", () => {
     });
 
     it("empty curated list (big un-curated provider) → graceful defer message, not empty keyboard", async () => {
-      MOCK_modelsForProviderSync.mockReturnValue(CATALOG_OR_LARGE);
+      MOCK_piRuntimeModelsForProvider.mockResolvedValue(CATALOG_OR_LARGE);
       MOCK_getModelsForProvider.mockReturnValue([]);
       const api = makeApi();
       const state = makeState();
@@ -191,7 +181,7 @@ describe("telegram-model-picker (#1320)", () => {
     });
 
     it("hard cap: even if curated has 60 entries, picker shows <=50", async () => {
-      MOCK_modelsForProviderSync.mockReturnValue(null);
+      MOCK_piRuntimeModelsForProvider.mockResolvedValue(null);
       const many = Array.from({ length: 60 }, (_, i) => ({
         id: `curated-${i}`,
         entry: { rank: 1, cost: { input: 0, output: 0 } },
@@ -210,7 +200,7 @@ describe("telegram-model-picker (#1320)", () => {
 
   describe("mprov2:slot:provider — empty-curated graceful message", () => {
     it("big un-curated provider → graceful defer message (no empty keyboard)", async () => {
-      MOCK_modelsForProviderSync.mockReturnValue(CATALOG_OR_LARGE);
+      MOCK_piRuntimeModelsForProvider.mockResolvedValue(CATALOG_OR_LARGE);
       MOCK_getModelsForProvider.mockReturnValue([]);
       const api = makeApi();
       const state = makeState();
@@ -225,7 +215,7 @@ describe("telegram-model-picker (#1320)", () => {
 
   describe("#1875 — menu and apply agree on the refreshed model set", () => {
     it("pi-managed provider → menu comes from the runtime composition, not the static catalog", async () => {
-      MOCK_modelsForProviderSync.mockReturnValue([{ id: "static-only", cost: { input: 1, output: 1 } }]);
+      MOCK_piRuntimeModelsForProvider.mockResolvedValue([{ id: "static-only", cost: { input: 1, output: 1 } }]);
       MOCK_piRuntimeModelsForProvider.mockResolvedValue([
         { id: "deepseek-v4.1-flash", cost: { input: 0.14, output: 0.28 }, contextWindow: 200000 },
       ]);
@@ -240,8 +230,9 @@ describe("telegram-model-picker (#1320)", () => {
       expect(labels).not.toContain("static-only ($1/$1)");
     });
 
-    it("applies a pi-catalog model that curated models.json does not list", async () => {
-      MOCK_modelsForProviderSync.mockReturnValue([{ id: "omen-alpha", cost: { input: 0.1, output: 0.2 } }]);
+    it("applies a runtime model that curated models.json does not list", async () => {
+      MOCK_piRuntimeModelsForProvider.mockResolvedValue([{ id: "omen-alpha", cost: { input: 0.1, output: 0.2 } }]);
+      MOCK_isPiManagedModelKnown.mockResolvedValue(true);
       MOCK_getModelsForProvider.mockReturnValue([]);
       MOCK_writeTransportConfig.mockReturnValue({ ok: true });
       const api = makeApi();
@@ -256,7 +247,7 @@ describe("telegram-model-picker (#1320)", () => {
     });
 
     it("applies a runtime-known model on a pi-managed provider", async () => {
-      MOCK_modelsForProviderSync.mockReturnValue(null);
+      MOCK_piRuntimeModelsForProvider.mockResolvedValue(null);
       MOCK_getModelsForProvider.mockReturnValue([]);
       MOCK_isPiManagedModelKnown.mockResolvedValue(true);
       MOCK_writeTransportConfig.mockReturnValue({ ok: true });
@@ -272,7 +263,7 @@ describe("telegram-model-picker (#1320)", () => {
     });
 
     it("still rejects a model no source knows", async () => {
-      MOCK_modelsForProviderSync.mockReturnValue(null);
+      MOCK_piRuntimeModelsForProvider.mockResolvedValue(null);
       MOCK_getModelsForProvider.mockReturnValue([]);
       MOCK_isPiManagedModelKnown.mockResolvedValue(false);
       const api = makeApi();

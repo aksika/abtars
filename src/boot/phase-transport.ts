@@ -25,27 +25,6 @@ const TAG = "transport";
 export async function phaseTransport(ctx: BootCtx): Promise<PhaseResult> {
   const { memoryConfig } = ctx;
 
-  // #1311 C8: warm pi-ai's catalog before buildTransport() resolves agents — resolveAgent is a
-  // sync hot path that reads the warmed cache. Skipped entirely when no provider opts in.
-  const { anyApiProviderConfigured } = await import("../components/transport-config.js");
-  if (anyApiProviderConfigured()) {
-    const { loadPiModels, logUnmappedProviderOnce, mapProviderName } = await import("../components/transport/pi-catalog.js");
-    await loadPiModels();
-    // #1747: surface configured api providers with no pi mapping so the
-    // models.json fallback is observable instead of silently skipped.
-    const { loadTransport } = await import("../components/transport-config.js");
-    for (const [name, p] of Object.entries(loadTransport()?.providers ?? {})) {
-      if (p.transport === "api" && !mapProviderName(name)) logUnmappedProviderOnce(name);
-    }
-    // #1746: capture pi's thinking clamp before buildTransport() constructs
-    // PiCoreTransport — resolveCandidateModel() clamps synchronously in the
-    // constructor (#1619), so the clamp must already be populated. The same
-    // boot-order invariant the #1311 C8 catalog warm above carries: a sync
-    // hot path reads a warm populated here.
-    const { ensurePiThinkingClamp } = await import("../components/transport/pi-ai-adapter.js");
-    await ensurePiThinkingClamp();
-  }
-
   await buildTransport(ctx);
 
   // #1851: seatbelt/docker are accepted mode values but their OS containment
@@ -235,11 +214,6 @@ export async function buildTransport(ctx: BootCtx): Promise<PhaseResult> {
     );
   } else if (resolved.provider.transport === "api") {
     const { PiCoreTransport } = await import("../components/transport/pi-core-transport.js");
-    // #1746: buildTransport() also owns the /reset replacement path, which
-    // bypasses phaseTransport()'s boot warm. Populate Pi's clamp at the actual
-    // construction boundary so the synchronous constructor status is truthful.
-    const { ensurePiThinkingClamp } = await import("../components/transport/pi-ai-adapter.js");
-    await ensurePiThinkingClamp();
     const apiKey = getEnv().getApiKey(resolved.provider.apiKeyEnv ?? "API_KEY");
     // #1757: Pi-managed providers resolve no key here; the mode rides the
     // candidate so dispatch authenticates from Pi's runtime at request time.

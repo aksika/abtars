@@ -21,6 +21,7 @@ export class FakeAgentSession {
   prompted: string[] = [];
   steered: string[] = [];
   followedUp: string[] = [];
+  thinkingLevel = "off";
   streaming = false;
   failNextPrompt: unknown = null;
   private listeners = new Set<(event: { type: string } & Record<string, unknown>) => void>();
@@ -81,8 +82,9 @@ export class FakeAgentSession {
     this.calls.push("setModel");
   }
 
-  setThinkingLevel(): void {
+  setThinkingLevel(level: string): void {
     this.calls.push("setThinkingLevel");
+    this.thinkingLevel = level;
   }
 
   async compact(): Promise<unknown> {

@@ -5,7 +5,6 @@
 
 import { getEnv } from "../env-schema.js";
 import { logWarn } from "../logger.js";
-import { resolveModelMeta, mapProviderName, isWarmed, getWarmedModels } from "../transport/pi-catalog.js";
 import type {
   EnvAccessor,
   EnvFallback,
@@ -76,9 +75,6 @@ export function resolveAgent(role: string, transport?: TransportConfig | null, m
 
   let contextWindow = modelEntry?.contextWindow ?? 128000;
   let maxOutput = modelEntry?.maxOutput ?? 8192;
-  // Pi catalog metadata lookup (all API providers route through Pi)
-  const piMeta = resolveModelMeta(effectiveModel, effectiveProvider);
-  if (piMeta) { contextWindow = piMeta.contextWindow; maxOutput = piMeta.maxOutput; }
 
   // Build fallback list: route-local fallbacks minus self-duplicates.
   // (ACP route selection and boot-time model selection; Pi dispatch is
@@ -213,19 +209,6 @@ export function validateAtStartup(): void {
     }
   }
 
-  // #1311: warn when a provider has no pi catalog mapping (metadata stays on models.json).
-  for (const [name, provider] of Object.entries(tc.providers)) {
-    if (provider.transport === "api" && !mapProviderName(name)) {
-      logWarn(TAG, `Provider "${name}" has no pi-ai mapping — metadata stays on models.json`);
-    }
-  }
-}
-
-/** #1311 C8: true if any provider opts into the pi-ai engine (gates the boot warm). */
-export function anyApiProviderConfigured(tc?: TransportConfig | null): boolean {
-  const config = tc ?? loadTransport();
-  if (!config) return false;
-  return Object.values(config.providers).some(p => p.transport === "api");
 }
 
 // ── Provider availability ───────────────────────────────────────────────────
@@ -255,40 +238,13 @@ export function loadProviderDefaults(providerName: string, tc?: TransportConfig 
 
 // ── Model helpers ───────────────────────────────────────────────────────────
 
-// #1320: Telegram picker hard cap (inline-keyboard size). Mirrors telegram-model-picker.ts.
-const PI_PICKER_CAP = 50;
-
 export function getModelsForProvider(providerName: string, models?: ModelCatalog): Array<{ id: string; entry: ModelEntry }> {
   const mc = models ?? loadModels();
-  const curated = Object.entries(mc)
+  return Object.entries(mc)
     .filter(([, entry]) => entry.transports.includes(providerName))
     .map(([id, entry]) => ({ id, entry }))
     // Costless (subscription) entries sort last — priced models first.
     .sort((a, b) => a.entry.rank - b.entry.rank || (a.entry.cost?.input ?? Infinity) - (b.entry.cost?.input ?? Infinity));
-  // #1613: pi-catalog fallback for pi-mapped providers with no curated models.json
-  // entries (e.g. opencode-go). Only when the curated list is empty, the catalog is
-  // warmed, and the pi list is small — big uncurated providers stay out of the
-  // Telegram picker (#1320), and curated providers are never extended.
-  if (curated.length === 0 && mapProviderName(providerName) && isWarmed()) {
-    const pi = getWarmedModels()?.getModels(providerName) ?? [];
-    if (pi.length > 0 && pi.length <= PI_PICKER_CAP) {
-      return pi
-        .map((m) => ({
-          id: m.id,
-          entry: {
-            contextWindow: m.contextWindow,
-            maxOutput: m.maxTokens,
-            rank: 3,
-            // Both sides are $/1M — no normalization.
-            cost: { input: m.cost.input, output: m.cost.output },
-            transports: [providerName],
-            status: "alive" as const,
-          },
-        }))
-        .sort((a, b) => a.entry.cost.input - b.entry.cost.input);
-    }
-  }
-  return curated;
 }
 
 export function formatRank(rank: number): string {

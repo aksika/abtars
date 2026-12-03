@@ -8,7 +8,6 @@ import {
   narrowReviewProjectArgs,
 } from "./project-review-contract.js";
 import { getToolDefinitions, getToolSchemas } from "../transport/tool-registry.js";
-import { toAnthropicRequest } from "../transport/anthropic-adapter.js";
 import { createPiAgentTools, validatePiSchemaOrThrow } from "../transport/pi-core-tools.js";
 import { createPiExecutionSafetyController } from "../transport/pi-core-safety.js";
 import { buildPolicy } from "../tool-sandbox.js";
@@ -29,9 +28,6 @@ function makePiContext(): PiCoreToolContext {
     memoryToolDeps: { current: null },
   };
 }
-
-const criteriaSchema = (params: Record<string, unknown>) =>
-  (params as { properties: Record<string, unknown> }).properties["criteria"] as Record<string, unknown>;
 
 describe("review_project nested schema preservation (#1620; #1792: tool deleted from presentation)", () => {
   it("#1792: the registry no longer presents the deleted review_project tool", () => {
@@ -79,19 +75,6 @@ describe("review_project nested schema preservation (#1620; #1792: tool deleted 
   it("#1792: getToolSchemas (OpenAI-compatible) no longer lists review_project", () => {
     const schemas = getToolSchemas();
     expect(schemas.find(s => s.function.name === "review_project")).toBeUndefined();
-  });
-
-  it("Anthropic adapter preserves input_schema nested enums", () => {
-    const tools = [{
-      type: "function" as const,
-      function: { name: "review_project", description: "x", parameters: REVIEW_PROJECT_PARAMETERS as unknown as Record<string, unknown> },
-    }];
-    const request = toAnthropicRequest("claude-test", [{ role: "user", content: "hi" }], 1000, tools);
-    const anthropicTools = request.tools as Array<{ name: string; input_schema: Record<string, unknown> }>;
-    const review = anthropicTools.find(t => t.name === "review_project")!;
-    const criteria = criteriaSchema(review.input_schema);
-    const verdict = ((criteria.items as { properties: Record<string, unknown> }).properties["verdict"]) as { enum?: unknown[] };
-    expect(verdict.enum).toEqual([...CRITERION_VERDICTS]);
   });
 
   it("#1792: Pi adapter no longer presents the deleted review_project tool", () => {

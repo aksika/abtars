@@ -4,7 +4,7 @@
  */
 
 import { logWarn } from "../logger.js";
-import type { LegacyToolCall as ToolCall } from "./pi-ai-adapter.js";
+import type { LegacyToolCall as ToolCall } from "./model-candidates.js";
 
 const TAG = "pi-ai";
 

@@ -42,30 +42,18 @@ const PICKER_MAX = 50;
 async function buildModelEntries(providerName: string, providerConfig: { transport?: string; authSource?: string } | undefined): Promise<Array<{ id: string; label: string }>> {
   const { getModelsForProvider, formatRank, formatCost } = await import("../../components/transport-config.js");
 
-  // Tier 1: pi catalog (small list → use directly)
+  // Tier 1: Pi's composed runtime catalog (the same source dispatch reads).
   let pi: Array<{ id: string; cost: { input: number; output: number } }> | null = null;
-  const { modelsForProviderSync, mapProviderName, logUnmappedProviderOnce } = await import("../../components/transport/pi-catalog.js");
-  pi = modelsForProviderSync(providerName);
-  // #1875: for Pi-managed providers the menu must come from the refreshed
-  // runtime composition (builtins + local models store + Pi models.json) —
-  // the same source the dispatch gate reads — so updated models appear
-  // without a restart. Null/empty runtime list falls back to the static
-  // pi-ai catalog.
-  if (providerConfig?.authSource === "pi") {
+  if (providerConfig?.transport === "api") {
     const { piRuntimeModelsForProvider } = await import("../../components/transport/pi-runtime.js");
-    const runtimeCatalog = await piRuntimeModelsForProvider(providerName);
-    if (runtimeCatalog && runtimeCatalog.length > 0) pi = runtimeCatalog;
-  }
-  if (pi === null && providerConfig?.transport === "api" && !mapProviderName(providerName)) {
-    // #1747: no pi mapping → Tier 2 falls back to models.json; log once so the
-    // silently skipped stale-ID validation filter is observable.
-    logUnmappedProviderOnce(providerName);
+    pi = await piRuntimeModelsForProvider(providerName);
   }
   if (pi && pi.length > 0 && pi.length <= PICKER_MAX) {
     return pi.map(m => ({ id: m.id, label: `${m.id} (${formatCost(m.cost)})` }));
   }
 
-  // Tier 2: curated models.json, filtered against the warmed pi-ai catalog when available
+  // Tier 2: curated models.json, validated against Pi's runtime list when
+  // available so stale ids cannot reach the picker.
   let curated = getModelsForProvider(providerName);
   if (providerConfig?.transport === "api") {
     curated = curated.filter(m => !m.entry.status || m.entry.status === "alive");
@@ -81,12 +69,10 @@ export async function handleModelPickerCallback(
   data: string, chatId: number, api: TelegramApi, state: PickerState, deps: PickerDeps,
 ): Promise<void> {
   // #1875: the interactive callbacks bypass handleModels, so they refresh
-  // here before building any list. Best-effort and bounded — a failed
+  // the Pi runtime composition here. Best-effort and bounded — a failed
   // refresh keeps the previous snapshot and never blocks the picker.
   {
-    const { refreshPiCatalog } = await import("../../components/transport/pi-catalog.js");
     const { refreshPiRuntime } = await import("../../components/transport/pi-runtime.js");
-    await refreshPiCatalog();
     await refreshPiRuntime();
   }
 
@@ -263,12 +249,10 @@ export async function handleModelPickerCallback(
     // include models curated models.json doesn't list, so a curated-only gate
     // rejected selections that were visible in the picker.
     const curatedModels = getModelsForProvider(providerName);
-    const { modelsForProviderSync } = await import("../../components/transport/pi-catalog.js");
-    const piCatalogModels = modelsForProviderSync(providerName) ?? [];
-    let modelKnown = [...curatedModels, ...piCatalogModels].some(m => m.id === model);
-    if (!modelKnown && providerConfig.authSource === "pi") {
-      // Pi-managed providers dispatch through the runtime composition, so
-      // runtime knowledge is the authoritative gate for the refreshed menu.
+    let modelKnown = curatedModels.some(m => m.id === model);
+    if (!modelKnown && providerConfig.transport === "api") {
+      // API providers dispatch through the runtime composition, so runtime
+      // knowledge is the authoritative gate for the refreshed menu.
       const { isPiManagedModelKnown } = await import("../../components/transport/pi-runtime.js");
       modelKnown = await isPiManagedModelKnown(providerName, model);
     }

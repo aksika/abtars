@@ -3,16 +3,14 @@
  *
  * The probe's only external boundaries are `resolveInstallation` and
  * `loadModule`; tests inject fake boundaries returning module-shaped objects
- * and never exercise the real Pi installation. Each missing capability maps
- * to the typed bounded error with the pinned install command, API families
- * are deduplicated, no inspected function is invoked, and a repaired fixture
- * can retry after a prior failure.
+ * and never exercise the real Pi installation. Each missing AgentSession
+ * factory capability maps to the typed bounded error with the pinned install
+ * command, no inspected function is invoked, and a repaired fixture can retry
+ * after a prior failure.
  */
 
 import { describe, it, expect, vi } from "vitest";
-import { clampThinkingLevel } from "@earendil-works/pi-ai";
 import { validatePiRuntimeContract, PiRuntimeContractError } from "./pi-runtime-contract.js";
-import { PiCoreTransport } from "./pi-core-transport.js";
 import type { PiInstallation, PiModuleSpecifier, PiInstallationState } from "../pi-installation.js";
 import type { PiRuntimeContractDependencies } from "./pi-runtime-contract.js";
 
@@ -29,37 +27,14 @@ function makeInstallation(version = "0.84.0"): PiInstallation {
   };
 }
 
-function makeAgentCoreModule(): Record<string, unknown> {
-  return {
-    Agent: class FakeAgent {
-      subscribe(): void {}
-      prompt(): void {}
-      steer(): void {}
-      followUp(): void {}
-      clearAllQueues(): void {}
-      abort(): void {}
-      waitForIdle(): void {}
-    },
-  };
-}
-
-function makeAiModule(): Record<string, unknown> {
-  return { createProvider: vi.fn(), normalizeContext: vi.fn() };
-}
-
 function makeCodingAgentModule(): Record<string, unknown> {
   return {
     createAgentSession: vi.fn(),
-    AgentSession: class FakeAgentSession {},
-    SessionManager: { create: vi.fn(), inMemory: vi.fn() },
-    SettingsManager: { create: vi.fn(), inMemory: vi.fn() },
+    SessionManager: { inMemory: vi.fn() },
+    SettingsManager: { inMemory: vi.fn() },
     ModelRuntime: { create: vi.fn() },
     DefaultResourceLoader: class FakeResourceLoader {},
   };
-}
-
-function makeApiModule(): Record<string, unknown> {
-  return { stream: vi.fn(), streamSimple: vi.fn() };
 }
 
 interface FakeBoundary {
@@ -102,39 +77,18 @@ function contractDeps(boundary: FakeBoundary & { deps: PiRuntimeContractDependen
 }
 
 describe("validatePiRuntimeContract (#1573)", () => {
-  it("resolves when the complete contract holds and loads each unique API family once", async () => {
+  it("resolves when the AgentSession factory surface holds and loads only the coding-agent module", async () => {
     const boundary = makeDependencies({
-      modules: {
-        "@earendil-works/pi-agent-core": makeAgentCoreModule(),
-        "@earendil-works/pi-coding-agent": makeCodingAgentModule(),
-        "@earendil-works/pi-ai": makeAiModule(),
-        "@earendil-works/pi-ai/api/openai-completions": makeApiModule(),
-        "@earendil-works/pi-ai/api/openai-responses": makeApiModule(),
-        "@earendil-works/pi-ai/api/anthropic-messages": makeApiModule(),
-      },
+      modules: { "@earendil-works/pi-coding-agent": makeCodingAgentModule() },
     });
-    const candidates = [
-      { apiFormat: "chat" as const },
-      { apiFormat: undefined },
-      { apiFormat: "chat" as const },
-      { apiFormat: "responses" as const },
-      { apiFormat: "anthropic" as const },
-    ];
-    await expect(validatePiRuntimeContract(candidates, contractDeps(boundary))).resolves.toBeUndefined();
+    await expect(validatePiRuntimeContract(contractDeps(boundary))).resolves.toBeUndefined();
     expect(boundary.resolveInstallation).toHaveBeenCalledTimes(1);
-    expect(boundary.calls).toEqual([
-      "@earendil-works/pi-agent-core",
-      "@earendil-works/pi-coding-agent",
-      "@earendil-works/pi-ai",
-      "@earendil-works/pi-ai/api/openai-completions",
-      "@earendil-works/pi-ai/api/openai-responses",
-      "@earendil-works/pi-ai/api/anthropic-messages",
-    ]);
+    expect(boundary.calls).toEqual(["@earendil-works/pi-coding-agent"]);
   });
 
   it("rejects an absent installation with the pinned remediation command", async () => {
     const boundary = makeDependencies({ state: { state: "absent" } });
-    const error = await validatePiRuntimeContract([], contractDeps(boundary)).catch((err: unknown) => err);
+    const error = await validatePiRuntimeContract(contractDeps(boundary)).catch((err: unknown) => err);
     expect(error).toBeInstanceOf(PiRuntimeContractError);
     const contractError = error as PiRuntimeContractError;
     expect(contractError.component).toBe("installation");
@@ -145,219 +99,73 @@ describe("validatePiRuntimeContract (#1573)", () => {
     expect(contractError.message).not.toContain("Error:");
   });
 
-  it("rejects an agent-core import failure with cause retained", async () => {
-    const boundary = makeDependencies({
-      modules: { "@earendil-works/pi-agent-core": undefined },
-    });
-    const loaderError = new Error("Cannot find module '@earendil-works/pi-agent-core'");
+  it("rejects a coding-agent import failure with cause retained", async () => {
+    const boundary = makeDependencies({ modules: {} });
+    const loaderError = new Error("Cannot find module '@earendil-works/pi-coding-agent'");
     boundary.loadModule.mockRejectedValueOnce(loaderError);
-    const error = await validatePiRuntimeContract([], contractDeps(boundary)).catch((err: unknown) => err);
+    const error = await validatePiRuntimeContract(contractDeps(boundary)).catch((err: unknown) => err);
     const contractError = error as PiRuntimeContractError;
-    expect(contractError.component).toBe("pi-agent-core");
+    expect(contractError.component).toBe("pi-coding-agent");
     expect(contractError.capability).toBe("module-load");
     expect(contractError.cause).toBe(loaderError);
     expect(contractError.message).not.toContain("Cannot find module");
   });
 
-  it("rejects missing Agent methods with the exact method capability", async () => {
+  it.each([
+    ["createAgentSession", { createAgentSession: undefined }],
+    ["SessionManager.inMemory", { SessionManager: { inMemory: undefined } }],
+    ["SettingsManager.inMemory", { SettingsManager: { inMemory: undefined } }],
+    ["ModelRuntime.create", { ModelRuntime: { create: undefined } }],
+    ["DefaultResourceLoader", { DefaultResourceLoader: undefined }],
+  ] as const)("rejects a missing %s capability", async (capability, override) => {
     const boundary = makeDependencies({
       modules: {
-        "@earendil-works/pi-agent-core": { Agent: class FakeAgent { subscribe(): void {} prompt(): void {} steer(): void {} followUp(): void {} clearAllQueues(): void {} abort(): void {} } },
+        "@earendil-works/pi-coding-agent": { ...makeCodingAgentModule(), ...override },
       },
     });
-    const error = await validatePiRuntimeContract([], contractDeps(boundary)).catch((err: unknown) => err);
+    const error = await validatePiRuntimeContract(contractDeps(boundary)).catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(PiRuntimeContractError);
     const contractError = error as PiRuntimeContractError;
-    expect(contractError.component).toBe("pi-agent-core");
-    expect(contractError.capability).toBe("waitForIdle");
-    expect(contractError.message).toContain("missing waitForIdle");
-  });
-
-  it("rejects a pi-ai module without callable createProvider", async () => {
-    const boundary = makeDependencies({
-      modules: {
-        "@earendil-works/pi-agent-core": makeAgentCoreModule(),
-        "@earendil-works/pi-coding-agent": makeCodingAgentModule(),
-        "@earendil-works/pi-ai": { createProvider: "not-a-function" },
-      },
-    });
-    const error = await validatePiRuntimeContract([], contractDeps(boundary)).catch((err: unknown) => err);
-    const contractError = error as PiRuntimeContractError;
-    expect(contractError.component).toBe("pi-ai");
-    expect(contractError.capability).toBe("createProvider");
-    expect(contractError.message).toContain("missing createProvider");
-    expect(contractError.message).toContain("0.84.0");
+    expect(contractError.component).toBe("pi-coding-agent");
+    expect(contractError.capability).toBe(capability);
+    expect(contractError.message).toContain(`missing ${capability}`);
     expect(contractError.message).toContain(PINNED_INSTALL_COMMAND);
-  });
-
-  it("rejects a pi-ai module without callable normalizeContext", async () => {
-    const boundary = makeDependencies({
-      modules: {
-        "@earendil-works/pi-agent-core": makeAgentCoreModule(),
-        "@earendil-works/pi-coding-agent": makeCodingAgentModule(),
-        "@earendil-works/pi-ai": { createProvider: vi.fn(), normalizeContext: "not-a-function" },
-      },
-    });
-    const error = await validatePiRuntimeContract([], contractDeps(boundary)).catch((err: unknown) => err);
-    const contractError = error as PiRuntimeContractError;
-    expect(contractError.component).toBe("pi-ai");
-    expect(contractError.capability).toBe("normalizeContext");
-    expect(contractError.message).toContain("missing normalizeContext");
-    expect(contractError.message).toContain(PINNED_INSTALL_COMMAND);
-  });
-
-  it("rejects each api family missing stream or streamSimple with its family component", async () => {
-    const boundary = makeDependencies({
-      modules: {
-        "@earendil-works/pi-agent-core": makeAgentCoreModule(),
-        "@earendil-works/pi-coding-agent": makeCodingAgentModule(),
-        "@earendil-works/pi-ai": makeAiModule(),
-        "@earendil-works/pi-ai/api/openai-completions": { stream: vi.fn() },
-      },
-    });
-    const error = await validatePiRuntimeContract([{ apiFormat: "chat" }], contractDeps(boundary)).catch((err: unknown) => err);
-    const contractError = error as PiRuntimeContractError;
-    expect(contractError.component).toBe("openai-completions");
-    expect(contractError.capability).toBe("streamSimple");
-    expect(contractError.message).toContain("missing streamSimple");
-  });
-
-  it("rejects a missing api subpath as module-load without leaking the loader message", async () => {
-    const boundary = makeDependencies({
-      modules: {
-        "@earendil-works/pi-agent-core": makeAgentCoreModule(),
-        "@earendil-works/pi-coding-agent": makeCodingAgentModule(),
-        "@earendil-works/pi-ai": makeAiModule(),
-      },
-    });
-    const error = await validatePiRuntimeContract([{ apiFormat: "responses" }], contractDeps(boundary)).catch((err: unknown) => err);
-    const contractError = error as PiRuntimeContractError;
-    expect(contractError.component).toBe("openai-responses");
-    expect(contractError.capability).toBe("module-load");
-    expect(contractError.message).toContain("load failed");
-    expect(contractError.message).not.toContain("module not present");
   });
 
   it("invokes none of the inspected functions or constructors", async () => {
-    const createProvider = vi.fn();
     const createAgentSession = vi.fn();
-    const stream = vi.fn();
-    const streamSimple = vi.fn();
-    const subscribe = vi.fn();
+    const sessionManagerInMemory = vi.fn();
+    const settingsManagerInMemory = vi.fn();
+    const modelRuntimeCreate = vi.fn();
     const boundary = makeDependencies({
       modules: {
-        "@earendil-works/pi-agent-core": {
-          Agent: class FakeAgent { subscribe(): void { subscribe(); } prompt(): void {} steer(): void {} followUp(): void {} clearAllQueues(): void {} abort(): void {} waitForIdle(): void {} },
-        },
         "@earendil-works/pi-coding-agent": {
           createAgentSession,
-          AgentSession: class FakeAgentSession {},
-          SessionManager: { create: vi.fn(), inMemory: vi.fn() },
-          SettingsManager: { create: vi.fn(), inMemory: vi.fn() },
-          ModelRuntime: { create: vi.fn() },
+          SessionManager: { inMemory: sessionManagerInMemory },
+          SettingsManager: { inMemory: settingsManagerInMemory },
+          ModelRuntime: { create: modelRuntimeCreate },
           DefaultResourceLoader: class FakeResourceLoader {},
         },
-        "@earendil-works/pi-ai": { createProvider, normalizeContext: vi.fn() },
-        "@earendil-works/pi-ai/api/openai-completions": { stream, streamSimple },
-        "@earendil-works/pi-ai/api/anthropic-messages": { stream, streamSimple },
       },
     });
-    await validatePiRuntimeContract(
-      [{ apiFormat: "chat" }, { apiFormat: "anthropic" }, { apiFormat: undefined }],
-      contractDeps(boundary),
-    );
-    expect(createProvider).not.toHaveBeenCalled();
+    await validatePiRuntimeContract(contractDeps(boundary));
     expect(createAgentSession).not.toHaveBeenCalled();
-    expect(stream).not.toHaveBeenCalled();
-    expect(streamSimple).not.toHaveBeenCalled();
-    expect(subscribe).not.toHaveBeenCalled();
+    expect(sessionManagerInMemory).not.toHaveBeenCalled();
+    expect(settingsManagerInMemory).not.toHaveBeenCalled();
+    expect(modelRuntimeCreate).not.toHaveBeenCalled();
   });
 
-  it("retries successfully after a prior injected failure once the fixture is repaired", async () => {
-    const aiModule = makeAiModule();
+  it("retries successfully after a prior failure once the fixture is repaired", async () => {
     const boundary = makeDependencies({
       modules: {
-        "@earendil-works/pi-agent-core": makeAgentCoreModule(),
-        "@earendil-works/pi-coding-agent": makeCodingAgentModule(),
-        "@earendil-works/pi-ai": aiModule,
-        "@earendil-works/pi-ai/api/openai-completions": { stream: vi.fn() },
+        "@earendil-works/pi-coding-agent": { ...makeCodingAgentModule(), SettingsManager: { inMemory: undefined } },
       },
     });
-    const first = await validatePiRuntimeContract([{ apiFormat: "chat" }], contractDeps(boundary)).catch((err: unknown) => err);
+    const first = await validatePiRuntimeContract(contractDeps(boundary)).catch((err: unknown) => err);
     expect(first).toBeInstanceOf(PiRuntimeContractError);
-    expect((first as PiRuntimeContractError).capability).toBe("streamSimple");
+    expect((first as PiRuntimeContractError).capability).toBe("SettingsManager.inMemory");
 
-    boundary.modules.set("@earendil-works/pi-ai/api/openai-completions", makeApiModule());
-    await expect(validatePiRuntimeContract([{ apiFormat: "chat" }], contractDeps(boundary))).resolves.toBeUndefined();
-  });
-
-  it("#1746 — the probe populates the thinking clamp so a transport built outside boot clamps correctly", async () => {
-    const boundary = makeDependencies({
-      modules: {
-        "@earendil-works/pi-agent-core": makeAgentCoreModule(),
-        "@earendil-works/pi-coding-agent": makeCodingAgentModule(),
-        "@earendil-works/pi-ai": { createProvider: vi.fn(), clampThinkingLevel, normalizeContext: vi.fn() },
-        "@earendil-works/pi-ai/api/openai-completions": makeApiModule(),
-      },
-    });
-    await validatePiRuntimeContract([{ apiFormat: "chat" }], contractDeps(boundary));
-    // A caller that owns the contract probe but not phase-transport's boot
-    // warm must still see truthful constructor-time status.
-    const transport = new PiCoreTransport({
-      role: "main",
-      systemPrompt: "",
-      candidate: {
-        model: "test-model",
-        provider: "test-provider",
-        endpoint: "https://api.test/v1",
-        maxContext: 128000,
-        apiKey: "test-key",
-        source: "primary",
-        thinking: { style: "effort", default: "xhigh" },
-      },
-      sandboxPolicy: { allowedTools: ["*"], allowedRead: ["*"], allowedWrite: ["*"], canExecuteBash: true },
-    });
-    expect(transport.getRuntimeStatus().reasoning).toBe("high");
-    expect(transport.getRuntimeStatus().reasoningRequested).toBe("xhigh");
-    transport.destroy();
-  });
-
-  it("#1940 — rejects a missing session-factory surface without leaking the loader message", async () => {
-    const boundary = makeDependencies({
-      modules: {
-        "@earendil-works/pi-agent-core": makeAgentCoreModule(),
-        "@earendil-works/pi-coding-agent": {
-          createAgentSession: vi.fn(),
-          AgentSession: class FakeAgentSession {},
-          SessionManager: { create: vi.fn() },
-          SettingsManager: { create: vi.fn(), inMemory: vi.fn() },
-          ModelRuntime: { create: vi.fn() },
-          DefaultResourceLoader: class FakeResourceLoader {},
-        },
-      },
-    });
-    const error = await validatePiRuntimeContract([], contractDeps(boundary)).catch((err: unknown) => err);
-    expect(error).toBeInstanceOf(PiRuntimeContractError);
-    const contractError = error as PiRuntimeContractError;
-    expect(contractError.component).toBe("pi-coding-agent");
-    expect(contractError.capability).toBe("SessionManager.inMemory");
-    expect(contractError.message).toContain("missing SessionManager.inMemory");
-    expect(contractError.message).toContain(PINNED_INSTALL_COMMAND);
-  });
-
-  it("#1940 — rejects a coding-agent import failure with cause retained", async () => {
-    const boundary = makeDependencies({
-      modules: {
-        "@earendil-works/pi-agent-core": makeAgentCoreModule(),
-      },
-    });
-    const error = await validatePiRuntimeContract([], contractDeps(boundary)).catch((err: unknown) => err);
-    // Agent-core resolves, so the failure surfaces on the coding-agent load.
-    expect(error).toBeInstanceOf(PiRuntimeContractError);
-    const contractError = error as PiRuntimeContractError;
-    expect(contractError.component).toBe("pi-coding-agent");
-    expect(contractError.capability).toBe("module-load");
-    expect(contractError.message).toContain("load failed");
-    expect(contractError.message).not.toContain("module not present");
-    expect(contractError.cause).toBeInstanceOf(Error);
+    boundary.modules.set("@earendil-works/pi-coding-agent", makeCodingAgentModule());
+    await expect(validatePiRuntimeContract(contractDeps(boundary))).resolves.toBeUndefined();
   });
 });

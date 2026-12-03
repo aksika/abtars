@@ -24,6 +24,7 @@ interface FakeSession {
   followedUp: string[];
   prompted: string[];
   streaming: boolean;
+  thinkingLevel: string;
   listeners: Set<(event: { type: string } & Record<string, unknown>) => void>;
 }
 
@@ -61,6 +62,7 @@ function makeHarness(): SteeringHarness {
         followedUp: [],
         prompted: [],
         streaming: false,
+        thinkingLevel: "off",
         listeners: new Set(),
       };
       const record = session as FakeSession & {
@@ -73,7 +75,8 @@ function makeHarness(): SteeringHarness {
         steer: (text: string) => void;
         followUp: (text: string) => void;
         setModel: () => Promise<void>;
-        setThinkingLevel: () => void;
+        thinkingLevel: string;
+        setThinkingLevel: (level: string) => void;
         compact: () => Promise<unknown>;
         getContextUsage: () => undefined;
         getActiveToolNames: () => string[];
@@ -97,7 +100,7 @@ function makeHarness(): SteeringHarness {
         steer: (text: string) => { session.calls.push("steer"); session.steered.push(text); },
         followUp: (text: string) => { session.calls.push("followUp"); session.followedUp.push(text); },
         setModel: async () => { session.calls.push("setModel"); },
-        setThinkingLevel: () => { session.calls.push("setThinkingLevel"); },
+        setThinkingLevel: (level: string) => { session.calls.push("setThinkingLevel"); session.thinkingLevel = level; },
         compact: async () => { session.calls.push("compact"); return {}; },
         getContextUsage: () => undefined,
         getActiveToolNames: () => [],
