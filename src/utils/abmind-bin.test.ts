@@ -47,7 +47,7 @@ describe("resolveAbmindBin — ABMIND_PATH strategy (#1308 follow-up)", () => {
   });
 
   it("returns absolute path to bin when ABMIND_PATH points at a valid pkg", () => {
-    buildFakeBinPkg(tmp, { version: "0.2.7-alpha.0", binRel: "dist/cli/abmind.js" });
+    buildFakeBinPkg(tmp, { version: "0.3.5-alpha.0", binRel: "dist/cli/abmind.js" });
     process.env["ABMIND_PATH"] = tmp;
     const bin = resolveAbmindBin();
     expect(bin).toBe(join(tmp, "dist", "cli", "abmind.js"));
@@ -64,20 +64,20 @@ describe("resolveAbmindBin — ABMIND_PATH strategy (#1308 follow-up)", () => {
   });
 
   it("returns null when the bin entry's target file does not exist on disk", () => {
-    buildFakeBinPkgMissingFile(tmp, { version: "0.2.7-alpha.0", binRel: "dist/cli/missing.js" });
+    buildFakeBinPkgMissingFile(tmp, { version: "0.3.5-alpha.0", binRel: "dist/cli/missing.js" });
     process.env["ABMIND_PATH"] = tmp;
     expect(resolveAbmindBin()).toBeNull();
   });
 
-  it("returns null when the package version is below the supported floor (0.2.7)", () => {
-    buildFakeBinPkg(tmp, { version: "0.2.5", binRel: "dist/cli/abmind.js" });
+  it("returns null when the package version is below the supported floor (0.3.5)", () => {
+    buildFakeBinPkg(tmp, { version: "0.3.4", binRel: "dist/cli/abmind.js" });
     process.env["ABMIND_PATH"] = tmp;
     expect(resolveAbmindBin()).toBeNull();
   });
 
   it("returns null when package.json has no bin field", () => {
     mkdirSync(join(tmp, "dist", "cli"), { recursive: true });
-    writeFileSync(join(tmp, "package.json"), JSON.stringify({ name: "abmind", version: "0.2.7" }));
+    writeFileSync(join(tmp, "package.json"), JSON.stringify({ name: "abmind", version: "0.3.5" }));
     writeFileSync(join(tmp, "dist", "cli", "abmind.js"), "#!/usr/bin/env node\n");
     process.env["ABMIND_PATH"] = tmp;
     expect(resolveAbmindBin()).toBeNull();
@@ -86,7 +86,7 @@ describe("resolveAbmindBin — ABMIND_PATH strategy (#1308 follow-up)", () => {
   it("accepts string-form bin (not just {abmind: ...})", () => {
     mkdirSync(join(tmp, "dist", "cli"), { recursive: true });
     writeFileSync(join(tmp, "package.json"), JSON.stringify({
-      name: "abmind", version: "0.2.7", bin: "dist/cli/abmind.js",
+      name: "abmind", version: "0.3.5", bin: "dist/cli/abmind.js",
     }));
     writeFileSync(join(tmp, "dist", "cli", "abmind.js"), "#!/usr/bin/env node\n");
     process.env["ABMIND_PATH"] = tmp;
