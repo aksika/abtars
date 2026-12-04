@@ -9,7 +9,7 @@
  */
 import { describe, it, expect } from "vitest";
 import { projectPiEvent } from "./pi-event-projection.js";
-import type { PiAgentEvent } from "./pi-rpc-client.js";
+import type { PiAgentEvent } from "./pi-client-contract.js";
 import { MAX_ERROR_CHARS } from "./types.js";
 
 describe("projectPiEvent", () => {

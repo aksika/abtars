@@ -97,9 +97,8 @@ const fake = vi.hoisted(() => {
   return { FakeClient, PiRpcError };
 });
 
-vi.mock("./pi-rpc-client.js", () => ({
-  SupervisedPiRpcClient: fake.FakeClient,
-  PiRpcError: fake.PiRpcError,
+vi.mock("./pi-in-process-client.js", () => ({
+  InProcessPiClient: fake.FakeClient,
 }));
 
 const _require = createRequire(import.meta.url);

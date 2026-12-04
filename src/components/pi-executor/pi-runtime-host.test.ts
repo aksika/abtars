@@ -23,9 +23,8 @@ const fake = vi.hoisted(() => {
   return { FakeClient };
 });
 
-vi.mock("./pi-rpc-client.js", () => ({
-  SupervisedPiRpcClient: fake.FakeClient,
-  PiRpcError: class PiRpcError extends Error {},
+vi.mock("./pi-in-process-client.js", () => ({
+  InProcessPiClient: fake.FakeClient,
 }));
 
 import { PiRuntimeHost } from "./pi-runtime-host.js";

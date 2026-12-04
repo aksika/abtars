@@ -54,6 +54,7 @@ export function composeSleep(ctx: BootCtx, client: AbmindClientLike | null): voi
     },
   });
   ctx.phaseHealth.set("sleep", { status: "ok" });
+  ctx.sleepReporter = (event) => ctx.sleepHandle?.notifyExternal(event);
   logInfo("boot", "manual sleep control composed");
 }
 

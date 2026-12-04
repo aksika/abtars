@@ -77,6 +77,9 @@ function makeFakeSession(toolNames: string[] = []): FakeSession {
       calls.push("setThinkingLevel");
       this.thinkingLevel = level;
     },
+    async bindExtensions(): Promise<void> {
+      calls.push("bindExtensions");
+    },
     async compact(): Promise<unknown> {
       calls.push("compact");
       return { summary: "compacted" };

@@ -14,7 +14,7 @@
  *  - the switch is exhaustive over the official event union at compile time, so
  *    a newly added Pi event forces an explicit case here.
  */
-import type { PiAgentEvent } from "./pi-rpc-client.js";
+import type { PiAgentEvent } from "./pi-client-contract.js";
 import { MAX_ERROR_CHARS } from "./types.js";
 
 export type PiEventProjection = {

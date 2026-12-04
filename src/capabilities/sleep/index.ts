@@ -52,6 +52,8 @@ export interface SleepHandle {
   readonly isActive: boolean;
   readonly progress: SleepProgress | null;
   startManual(options: { fresh: boolean; resume: boolean }, runOptions?: SleepStartOptions): Promise<SleepStartResult>;
+  /** Progress for runs served by the Pi extension (abmind decides timing). */
+  notifyExternal(event: { type: string; stepId?: string; reason?: string }): void;
 }
 
 export interface SleepOpts {
@@ -94,6 +96,8 @@ export function createSleepHandle(opts: SleepOpts): SleepHandle {
   let settleCompletion: (outcome: SleepCycleOutcome) => void = () => {};
   let completion = Promise.resolve<SleepCycleOutcome>({ status: "unknown", failedSteps: [] });
   let settled = false;
+  let externalCard: SleepCard | null = null;
+  let externalSeq = 0;
 
   function cleanup(): void {
     running = false;
@@ -225,6 +229,37 @@ export function createSleepHandle(opts: SleepOpts): SleepHandle {
       const env = getEnv();
       const level = fresh ? "ultimate" : (env.sleepQuality ?? "normal");
       return startRun(resume ? "resume" : "manual", level, fresh, runOptions);
+    },
+    notifyExternal(event): void {
+      // #1975 M5: abmind's standing lease runs cycles without an abtars
+      // dispatcher; the extension reports lifecycle so the Kanban card and
+      // /sleep progress stay truthful.
+      if (event.type === "request") {
+        writeSleepStatus("sleeping");
+        progress = { percent: 50, step: event.stepId ?? "sleep" };
+        if (externalCard === null) externalCard = startSleepCard();
+        externalCard.onEvent({
+          seq: ++externalSeq,
+          at: Date.now(),
+          type: "step_started",
+          detail: event.stepId ?? "sleep",
+        } as never);
+        return;
+      }
+      if (event.type === "completed" || event.type === "failed" || event.type === "stopped") {
+        progress = null;
+        writeSleepStatus("awake");
+        if (externalCard !== null) {
+          externalCard.onEvent({
+            seq: ++externalSeq,
+            at: Date.now(),
+            type: "cycle_finished",
+            detail: event.type === "completed" ? "completed" : event.type === "failed" ? "failed" : "cancelled",
+          } as never);
+          externalCard.complete();
+          externalCard = null;
+        }
+      }
     },
   };
 }

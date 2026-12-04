@@ -12,7 +12,8 @@
  *   - persisted-session proof (re-export of the shared validator).
  */
 
-import { SupervisedPiRpcClient } from "./pi-rpc-client.js";
+import { InProcessPiClient } from "./pi-in-process-client.js";
+import type { PiSessionClient } from "./pi-client-contract.js";
 import { buildChildEnv, buildSessionDirArgs, buildTrustArgs, resolveAndValidateWorkspace, validatePersistedSession, validateSessionFile, type PiExecutorConfig, type SessionProof } from "./config.js";
 import { buildOwnedSessionLaunchArgs, type PiConversationRole } from "../pi-session/pi-conversation-identity.js";
 import { basename } from "node:path";
@@ -39,7 +40,7 @@ function isRegularReadableFile(path: string): boolean {
 /** Result of a host launch. The caller owns settlement on `ok: false` and
  * process cleanup on `ok: true`. */
 export type PiLaunchOutcome =
-  | { ok: true; client: SupervisedPiRpcClient; canonicalPath: string }
+  | { ok: true; client: PiSessionClient; canonicalPath: string }
   | { ok: false; error: string };
 
 /** Identity used for child-env correlation. Same shape as the pi_runs row
@@ -142,7 +143,7 @@ export class PiRuntimeHost {
       }
     }
 
-    const client = new SupervisedPiRpcClient();
+    const client = new InProcessPiClient();
     let sessionArgs: readonly string[];
     if (input.ownedSession) {
       const owned = buildOwnedSessionLaunchArgs(this.config_.sessionStorageRoot, {

@@ -76,6 +76,7 @@ function makeHarness(): SteeringHarness {
         followUp: (text: string) => void;
         setModel: () => Promise<void>;
         thinkingLevel: string;
+        bindExtensions: () => Promise<void>;
         setThinkingLevel: (level: string) => void;
         compact: () => Promise<unknown>;
         getContextUsage: () => undefined;
@@ -101,6 +102,7 @@ function makeHarness(): SteeringHarness {
         followUp: (text: string) => { session.calls.push("followUp"); session.followedUp.push(text); },
         setModel: async () => { session.calls.push("setModel"); },
         setThinkingLevel: (level: string) => { session.calls.push("setThinkingLevel"); session.thinkingLevel = level; },
+        bindExtensions: async () => { session.calls.push("bindExtensions"); },
         compact: async () => { session.calls.push("compact"); return {}; },
         getContextUsage: () => undefined,
         getActiveToolNames: () => [],

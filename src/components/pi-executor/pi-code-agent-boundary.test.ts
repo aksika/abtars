@@ -1,5 +1,5 @@
 import { describe, it, expect } from "vitest";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { resolve, dirname } from "node:path";
 import { fileURLToPath } from "node:url";
 
@@ -36,15 +36,8 @@ describe("pi-coding-agent dependency boundary (#1426)", () => {
     expect(existsSync(resolve(ROOT, "src", "components", "pi-executor", "pi-rpc-types.ts"))).toBe(false);
   });
 
-  it("no {cmd,args} command envelope remains in SupervisedPiRpcClient", () => {
-    const src = readFileSync(
-      resolve(ROOT, "src", "components", "pi-executor", "pi-rpc-client.ts"),
-      "utf-8",
-    );
-    expect(src).not.toContain(`"cmd"`);
-    expect(src).not.toContain(`"args"`);
-    expect(src).not.toContain(`{ok, result, event, data}`);
-    expect(src).not.toContain(`--rpc-version`);
-    expect(src).not.toContain(`--session-storage-root`);
+  it("the RPC subprocess client and JSONL reader are deleted (#1975 M6)", () => {
+    expect(existsSync(resolve(ROOT, "src", "components", "pi-executor", "pi-rpc-client.ts"))).toBe(false);
+    expect(existsSync(resolve(ROOT, "src", "components", "pi-executor", "jsonl-reader.ts"))).toBe(false);
   });
 });

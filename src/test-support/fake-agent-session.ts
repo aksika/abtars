@@ -87,6 +87,10 @@ export class FakeAgentSession {
     this.thinkingLevel = level;
   }
 
+  async bindExtensions(): Promise<void> {
+    this.calls.push("bindExtensions");
+  }
+
   async compact(): Promise<unknown> {
     this.calls.push("compact");
     return { summary: "compacted" };

@@ -1,6 +1,7 @@
 import { logInfo, logWarn, logDebug } from "../logger.js";
 import { logAndSwallow } from "../log-and-swallow.js";
-import { PiRpcError, SupervisedPiRpcClient, type PiProcessTermination, type PiAgentEvent } from "./pi-rpc-client.js";
+import { PiRpcError } from "./pi-client-contract.js";
+import type { PiSessionClient, PiProcessTermination, PiAgentEvent } from "./pi-client-contract.js";
 import { projectPiEvent } from "./pi-event-projection.js";
 import type { RpcExtensionUIRequest } from "@earendil-works/pi-coding-agent";
 import { PiRunStore, type PiTerminalOutcome } from "./pi-run-store.js";
@@ -83,7 +84,7 @@ function readinessProbeFailed(detail: string): PiReadinessResult {
 }
 
 interface OwnedProcess {
-  client: SupervisedPiRpcClient;
+  client: PiSessionClient;
   generation: number;
   runId: string;
   workspacePath: string;

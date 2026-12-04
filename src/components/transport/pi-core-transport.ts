@@ -62,6 +62,7 @@ export interface PiCoreTransportOptions {
   /** #1975: abtars' model runner for sleep completions served by the abmind
    *  Pi extension. Absent leaves sleep unserved in this process. */
   sleepRunner?: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["sleepRunner"];
+  onSleepEvent?: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["onSleepEvent"];
 }
 
 let executionSeq = 0;
@@ -109,6 +110,7 @@ export class PiCoreTransport implements IKiroTransport {
   /** #1552: late-bound memory-tool dependencies; read per execution. */
   private _memoryToolDeps: import("../memory-store-quota.js").MemoryToolDependenciesHolder;
   private sleepRunner?: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["sleepRunner"];
+  private onSleepEvent?: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["onSleepEvent"];
   private _toolCallsSucceeded = 0;
   private _lastResponse = "";
   private _intermediateText = "";
@@ -147,6 +149,7 @@ export class PiCoreTransport implements IKiroTransport {
     this.sessionFactoryLoader = opts.sessionFactoryLoader;
     this.interruptIdleTimeoutMs = opts.interruptIdleTimeoutMs ?? 5000;
     this.sleepRunner = opts.sleepRunner;
+    this.onSleepEvent = opts.onSleepEvent;
     // #1619: baseline from the configured candidate's effort-style config; a
     // transport without one starts at Pi's truthful headless baseline.
     const primary = opts.candidate;
@@ -239,6 +242,7 @@ export class PiCoreTransport implements IKiroTransport {
       this.agentSessions = new PiAgentSessionStore({
         ...(this.sessionFactoryLoader !== undefined ? { loadFactory: this.sessionFactoryLoader } : {}),
         ...(this.sleepRunner !== undefined ? { sleepRunner: this.sleepRunner } : {}),
+        ...(this.onSleepEvent !== undefined ? { onSleepEvent: this.onSleepEvent } : {}),
       });
     }
     return this.agentSessions;

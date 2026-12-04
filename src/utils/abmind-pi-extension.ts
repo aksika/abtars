@@ -36,6 +36,13 @@ export interface AbmindPiSleepRequest {
   signal: AbortSignal;
 }
 
+export interface AbmindPiSleepEvent {
+  type: "lease_opened" | "waiting_for_lease" | "lease_lost" | "request" | "completed" | "failed" | "stopped";
+  runId?: string;
+  stepId?: string;
+  reason?: string;
+}
+
 export type AbmindPiSleepResult = string | { text: string; outcome?: string };
 
 export interface AbmindPiExtensionOptions {
@@ -43,6 +50,7 @@ export interface AbmindPiExtensionOptions {
   principalId?: string;
   sessionContextMaxChars?: number;
   sleepRunner?: (request: AbmindPiSleepRequest) => Promise<AbmindPiSleepResult>;
+  onSleepEvent?: (event: AbmindPiSleepEvent) => void;
 }
 
 export type AbmindPiExtensionFactory = (pi: unknown) => void;

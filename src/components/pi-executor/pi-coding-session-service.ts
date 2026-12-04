@@ -24,7 +24,7 @@ import type { PiExecutorConfig } from "./config.js";
 import { resolveAndValidateWorkspace, validatePersistedSession } from "./config.js";
 import { mintPiConversationId, resolvePiConversationDir } from "../pi-session/pi-conversation-identity.js";
 import { eraseCodingSessionFiles } from "./pi-session-retention.js";
-import { SupervisedPiRpcClient, type PiAgentEvent } from "./pi-rpc-client.js";
+import type { PiSessionClient, PiAgentEvent } from "./pi-client-contract.js";
 import { projectPiEvent } from "./pi-event-projection.js";
 import type { RpcExtensionUIRequest } from "@earendil-works/pi-coding-agent";
 import type { Spin } from "../spin.js";
@@ -126,7 +126,7 @@ export interface PiCodingServiceDeps {
 interface OwnedTurn {
   sessionId: string;
   generation: number;
-  client: SupervisedPiRpcClient;
+  client: PiSessionClient;
   workspacePath: string;
   beforeEvidence: { head?: string; status?: string } | null;
   settling: boolean;
@@ -1245,7 +1245,7 @@ export class PiCodingSessionService {
           ownerPrincipalId: rec.ownerPrincipal,
           executionGeneration: generation,
         },
-        memoryMode: rec.memoryMode,
+        memoryMode: "abmind",
         ...(initialPiSessionId
           ? { ownedSession: { role: "coding" as const, conversationId: initialPiSessionId } }
           : {}),

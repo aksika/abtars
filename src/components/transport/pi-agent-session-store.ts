@@ -100,6 +100,8 @@ export interface PiAgentSessionLike {
   getActiveToolNames(): string[];
   /** #1940: restore per-turn exact declarations (sandbox + availability). */
   setActiveToolsByName(toolNames: string[]): void;
+  /** #1975: bind extension hooks after creation (session_start fires here). */
+  bindExtensions(bindings: Record<string, unknown>): Promise<void>;
   readonly isStreaming: boolean;
 }
 
@@ -243,15 +245,18 @@ export class PiAgentSessionStore {
   private modelRuntime: PiModelRuntimeLike | null = null;
   private readonly live = new Map<string, LivePiAgentSession>();
   private readonly sleepRunner: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["sleepRunner"];
+  private readonly onSleepEvent: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["onSleepEvent"];
 
   constructor(args: {
     loadFactory?: PiAgentSessionFactoryLoader;
     cwd?: string;
     agentDir?: string;
     sleepRunner?: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["sleepRunner"];
+    onSleepEvent?: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["onSleepEvent"];
   } = {}) {
     this.loadFactory = args.loadFactory ?? loadPiAgentSessionFactory;
     this.sleepRunner = args.sleepRunner;
+    this.onSleepEvent = args.onSleepEvent;
     this.cwd = args.cwd ?? process.cwd();
     // Pi's DefaultResourceLoader requires an explicit agentDir (resolution
     // root for skills/prompts/themes/extension paths); with everything
@@ -494,6 +499,7 @@ export class PiAgentSessionStore {
       ? createAbtarsPiExtension({
           principalId: init.host.principalId,
           ...(this.sleepRunner !== undefined ? { sleepRunner: this.sleepRunner } : {}),
+          ...(this.onSleepEvent !== undefined ? { onSleepEvent: this.onSleepEvent } : {}),
           host: {
             session: () => ({
               principalId: init.host!.principalId,
@@ -547,6 +553,12 @@ export class PiAgentSessionStore {
     placeholder.session = created.session;
     placeholder.allToolNames = toolNames;
     placeholder.unsubscribe = created.session.subscribe((event) => this.handleSessionEvent(placeholder, event));
+    // #1975: Pi emits extension session hooks only after bindExtensions.
+    await created.session.bindExtensions({
+      mode: "rpc",
+      uiContext: silentUiContext(),
+      onError: (error: unknown) => logWarn(TAG, `Extension error: ${error instanceof Error ? error.message : String(error)}`),
+    });
     this.live.set(sessionKey, placeholder);
     logDebug(TAG, `AgentSession opened for ${sessionKey} (${toolNames.length} tools)`);
     return placeholder.session;
@@ -870,6 +882,32 @@ function recordClassifiedStore(
   } catch {
     // Only valid success envelopes create a scrub literal.
   }
+}
+
+/** Minimal headless UI context for Main sessions: extensions load and their
+ *  lifecycle hooks fire; dialogs have no interactive sink here. */
+function silentUiContext(): Record<string, unknown> {
+  return {
+    select: async () => undefined,
+    confirm: async () => false,
+    input: async () => undefined,
+    editor: async () => undefined,
+    notify: () => {},
+    setStatus: () => {},
+    setWidget: () => {},
+    setTitle: () => {},
+    setWorkingMessage: () => {},
+    setWorkingVisible: () => {},
+    setWorkingIndicator: () => {},
+    setHiddenThinkingLabel: () => {},
+    onTerminalInput: () => () => {},
+    pasteToEditor: () => {},
+    setEditorText: () => {},
+    getEditorText: () => "",
+    addAutocompleteProvider: () => {},
+    setEditorComponent: () => {},
+    getEditorComponent: () => undefined,
+  };
 }
 
 /** Inline Pi extension: abtars authorization applies to every tool call,

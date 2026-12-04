@@ -112,6 +112,8 @@ export interface BootCtx {
   /** #1429 — Boot-recorded sleep-unavailable reason (set by phase-sleep). */
   sleepUnavailable: SleepUnavailable | null;
   sleepHandle: SleepHandle | null;
+  /** #1975: extension-served sleep progress reaches the Kanban card/handle. */
+  sleepReporter: ((event: { type: string; stepId?: string; reason?: string }) => void) | null;
   hailMary: (ResolvedHailMary & { apiKey?: string }) | null;
   /**
    * #1468: boot-owned emergency execution service. Constructed at the early
@@ -258,6 +260,7 @@ export function createBootCtx(overrides: Partial<BootCtx> = {}): BootCtx {
     abmindModule: null,
     sleepUnavailable: null,
     sleepHandle: null,
+    sleepReporter: null,
     hailMary: null,
     emergencyExecution: null,
     selfHealerTask: null,
