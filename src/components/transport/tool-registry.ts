@@ -31,6 +31,17 @@ try { mkdirSync(AUDIT_DIR, { recursive: true }); } catch (err) { logAndSwallow(T
 function audit(entry: Record<string, unknown>): void {
   try { appendFileSync(AUDIT_PATH, JSON.stringify(entry) + "\n"); } catch (err) { logAndSwallow(TAG, "audit write", err); }
 }
+/** Audit one extension-registered tool call (shared memory tools). The
+ *  args are redacted the same way as registry tools; call_id correlates the
+ *  invocation with the extension's own execution. */
+export function auditSharedToolCall(tool: string, args: Record<string, unknown>, callId?: string): void {
+  const storeClass = tool === "memory_store" ? parseInt(stringValue(args.classification ?? args.class ?? "1"), 10) : 0;
+  const auditArgs = storeClass >= 2
+    ? `{"class":${storeClass},"[REDACTED]":true}`
+    : redactSecrets(JSON.stringify(args));
+  audit({ ts: Date.now(), tool, call_id: callId ?? randomUUID(), args: auditArgs });
+}
+
 
 type BashAuditStatus = "ok" | "error" | "timeout" | "abort" | "cleanup_incomplete_timeout";
 

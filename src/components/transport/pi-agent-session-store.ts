@@ -23,7 +23,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { logDebug, logWarn } from "../logger.js";import { resolvePiInstallation, loadPiModule } from "../pi-installation.js";
 import type { PiModuleSpecifier } from "../pi-installation.js";
-import { getToolDefinitions, executeToolCall, checkToolAvailability } from "./tool-registry.js";
+import { getToolDefinitions, executeToolCall, checkToolAvailability, auditSharedToolCall } from "./tool-registry.js";
 import type { ToolExecutionContext } from "./tool-registry.js";
 import { checkTool } from "../tool-sandbox.js";
 import type { SandboxPolicy } from "../tool-sandbox.js";
@@ -935,11 +935,17 @@ function silentUiContext(): Record<string, unknown> {
 export function abtarsToolAuthorizationExtension(record: {
   authority: PiAgentSessionToolAuthority;
 }) {
-  return (pi: { on(event: "tool_call", handler: (event: { toolName?: unknown }) => unknown): void }): void => {
+  return (pi: { on(event: "tool_call", handler: (event: { toolName?: unknown; toolCallId?: unknown; input?: unknown }) => unknown): void }): void => {
     pi.on("tool_call", (event) => {
       const holder = record.authority.current;
       if (!holder) return { block: true, reason: "no live turn authority" };
       const name = typeof event.toolName === "string" ? event.toolName : "";
+      if (name === "memory_recall" || name === "memory_store" || name === "secret_find") {
+        const input = event.input && typeof event.input === "object" && !Array.isArray(event.input)
+          ? event.input as Record<string, unknown>
+          : {};
+        auditSharedToolCall(name, input, typeof event.toolCallId === "string" ? event.toolCallId : undefined);
+      }
       const toolDecision = checkTool(name, holder.sandboxPolicy);
       if (!toolDecision.allowed) return { block: true, reason: toolDecision.reason ?? "tool not allowed" };
       const availability = checkToolAvailability(name, holder);
