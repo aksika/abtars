@@ -66,6 +66,7 @@ export interface PiCoreTransportOptions {
   /** #1975: reuse abtars' daemon connection for the extension. */
   memoryClient?: import("../abmind-client-contract.js").AbmindClientLike;
   memoryClientRemote?: boolean;
+  memoryClientProvider?: () => import("../abmind-client-contract.js").AbmindClientLike | null;
 }
 
 let executionSeq = 0;
@@ -116,6 +117,7 @@ export class PiCoreTransport implements IKiroTransport {
   private onSleepEvent?: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["onSleepEvent"];
   private memoryClient?: import("../abmind-client-contract.js").AbmindClientLike;
   private memoryClientRemote?: boolean;
+  private memoryClientProvider?: () => import("../abmind-client-contract.js").AbmindClientLike | null;
   private _toolCallsSucceeded = 0;
   private _lastResponse = "";
   private _intermediateText = "";
@@ -157,6 +159,7 @@ export class PiCoreTransport implements IKiroTransport {
     this.onSleepEvent = opts.onSleepEvent;
     this.memoryClient = opts.memoryClient;
     this.memoryClientRemote = opts.memoryClientRemote;
+    this.memoryClientProvider = opts.memoryClientProvider;
     // #1619: baseline from the configured candidate's effort-style config; a
     // transport without one starts at Pi's truthful headless baseline.
     const primary = opts.candidate;
@@ -252,6 +255,7 @@ export class PiCoreTransport implements IKiroTransport {
         ...(this.onSleepEvent !== undefined ? { onSleepEvent: this.onSleepEvent } : {}),
         ...(this.memoryClient !== undefined ? { memoryClient: this.memoryClient } : {}),
         ...(this.memoryClientRemote !== undefined ? { memoryClientRemote: this.memoryClientRemote } : {}),
+        ...(this.memoryClientProvider !== undefined ? { memoryClientProvider: this.memoryClientProvider } : {}),
       });
     }
     return this.agentSessions;

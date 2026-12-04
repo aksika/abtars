@@ -226,6 +226,9 @@ interface LivePiAgentSession {
   providerRequests: number;
   /** Extension turn facts for the active prompt (#1975). */
   hostTurn: AbmindPiTurnHost;
+  /** Extension tools are registered after creation; per-turn activation must
+   *  not overwrite the registry with the creation-time custom-tool list. */
+  usesExtension: boolean;
 }
 
 function freshCollector(): NonNullable<LivePiAgentSession["collector"]> {
@@ -248,6 +251,7 @@ export class PiAgentSessionStore {
   private readonly onSleepEvent: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["onSleepEvent"];
   private readonly memoryClient: import("../abmind-client-contract.js").AbmindClientLike | undefined;
   private readonly memoryClientRemote: boolean | undefined;
+  private readonly memoryClientProvider: (() => import("../abmind-client-contract.js").AbmindClientLike | null) | undefined;
 
   constructor(args: {
     loadFactory?: PiAgentSessionFactoryLoader;
@@ -257,12 +261,14 @@ export class PiAgentSessionStore {
     onSleepEvent?: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["onSleepEvent"];
     memoryClient?: import("../abmind-client-contract.js").AbmindClientLike;
     memoryClientRemote?: boolean;
+    memoryClientProvider?: () => import("../abmind-client-contract.js").AbmindClientLike | null;
   } = {}) {
     this.loadFactory = args.loadFactory ?? loadPiAgentSessionFactory;
     this.sleepRunner = args.sleepRunner;
     this.onSleepEvent = args.onSleepEvent;
     this.memoryClient = args.memoryClient;
     this.memoryClientRemote = args.memoryClientRemote;
+    this.memoryClientProvider = args.memoryClientProvider;
     this.cwd = args.cwd ?? process.cwd();
     // Pi's DefaultResourceLoader requires an explicit agentDir (resolution
     // root for skills/prompts/themes/extension paths); with everything
@@ -500,14 +506,19 @@ export class PiAgentSessionStore {
       safety: null,
       providerRequests: 0,
       hostTurn: { kind: "user", prompt: "" },
+      usesExtension: false,
     };
+    const liveMemoryClient = this.memoryClientProvider?.() ?? this.memoryClient;
+    const liveMemoryClientRemote = liveMemoryClient !== null && liveMemoryClient !== undefined
+      ? (liveMemoryClient as unknown as { hasLocalTrust?: boolean }).hasLocalTrust === false
+      : this.memoryClientRemote;
     const extensionFactory = init.host?.memory === true
       ? createAbtarsPiExtension({
           principalId: init.host.principalId,
           ...(this.sleepRunner !== undefined ? { sleepRunner: this.sleepRunner } : {}),
           ...(this.onSleepEvent !== undefined ? { onSleepEvent: this.onSleepEvent } : {}),
-          ...(this.memoryClient !== undefined ? { client: this.memoryClient } : {}),
-          ...(this.memoryClientRemote !== undefined ? { remote: this.memoryClientRemote } : {}),
+          ...(liveMemoryClient !== undefined && liveMemoryClient !== null ? { client: liveMemoryClient } : {}),
+          ...(liveMemoryClientRemote !== undefined ? { remote: liveMemoryClientRemote } : {}),
           host: {
             session: () => ({
               principalId: init.host!.principalId,
@@ -522,6 +533,7 @@ export class PiAgentSessionStore {
           },
         })
       : null;
+    placeholder.usesExtension = extensionFactory !== null;
     // Constrained loader: no discovered project context (AGENTS), no
     // SYSTEM files, no skills, no prompt templates, no external extensions.
     // The system prompt is exactly the host role prompt; the abmind Pi
@@ -601,11 +613,13 @@ export class PiAgentSessionStore {
     // tools this turn may present — sandbox plus contextual availability
     // (unattended delivery, Orc intent) — so the model never sees a tool the
     // execution boundary would refuse. Execution still re-checks both.
-    const activeToolNames = record.allToolNames.filter((name) =>
-      checkTool(name, turn.toolContext.sandboxPolicy).allowed
-      && checkToolAvailability(name, turn.toolContext).allowed,
-    );
-    record.session.setActiveToolsByName(activeToolNames);
+    if (!record.usesExtension) {
+      const activeToolNames = record.allToolNames.filter((name) =>
+        checkTool(name, turn.toolContext.sandboxPolicy).allowed
+        && checkToolAvailability(name, turn.toolContext).allowed,
+      );
+      record.session.setActiveToolsByName(activeToolNames);
+    }
     record.collector = freshCollector();
     let resolveDone!: (result: PiAgentSessionTurnResult) => void;
     let rejectDone!: (err: unknown) => void;
