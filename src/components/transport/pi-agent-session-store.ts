@@ -551,7 +551,9 @@ export class PiAgentSessionStore {
       noTools: "all",
     });
     placeholder.session = created.session;
-    placeholder.allToolNames = toolNames;
+    placeholder.allToolNames = extensionFactory !== null
+      ? [...toolNames, "memory_recall", "memory_store", "secret_find"]
+      : toolNames;
     placeholder.unsubscribe = created.session.subscribe((event) => this.handleSessionEvent(placeholder, event));
     // #1975: Pi emits extension session hooks only after bindExtensions.
     await created.session.bindExtensions({
