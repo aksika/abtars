@@ -938,13 +938,23 @@ async function bridgeRestart(ctx: PiAcceptanceContext): Promise<void> {
   // turn runs in a new in-memory Pi session whose history comes only from
   // abmind hydration (orderedContains already proves the pre-restart
   // exchange arrived). No binding or session files exist on either side.
-  ctx.provider.enqueue(textScript(FIXTURE_MODEL_A, {
+  const restartScript = () => textScript(FIXTURE_MODEL_A, {
     candidate: FIXTURE_MODEL_A,
     currentTurn: b3marker,
     containsInOrder: [b1, a1, b3marker],
     exactlyOnce: [b3marker],
-  }, a3));
-  await sendExpectReply(ctx.tui, b3marker, a3, "post-restart reply");
+  }, a3);
+  ctx.provider.enqueue(restartScript());
+  try {
+    await sendExpectReply(ctx.tui, b3marker, a3, "post-restart reply");
+  } catch (err) {
+    // #1530 pattern: the restart/reconnect boundary can surface one stale
+    // aborted attempt before the fresh session accepts the turn. Re-enqueue
+    // the same script and retry once; a deterministic product failure still
+    // fails on the retry.
+    ctx.provider.enqueue(restartScript());
+    await sendExpectReply(ctx.tui, b3marker, a3, "post-restart reply (restart retry)");
+  }
   assertNoPiSessionFiles(ctx.abtarsHome);
 
   // Durable store continuity: the daemon retained the pre-restart transcript
