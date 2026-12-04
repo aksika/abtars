@@ -65,7 +65,6 @@ export interface PiCoreTransportOptions {
   onSleepEvent?: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["onSleepEvent"];
   /** #1975: reuse abtars' daemon connection for the extension. */
   memoryClient?: import("../abmind-client-contract.js").AbmindClientLike;
-  memoryClientRemote?: boolean;
   memoryClientProvider?: () => import("../abmind-client-contract.js").AbmindClientLike | null;
 }
 
@@ -116,7 +115,6 @@ export class PiCoreTransport implements IKiroTransport {
   private sleepRunner?: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["sleepRunner"];
   private onSleepEvent?: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["onSleepEvent"];
   private memoryClient?: import("../abmind-client-contract.js").AbmindClientLike;
-  private memoryClientRemote?: boolean;
   private memoryClientProvider?: () => import("../abmind-client-contract.js").AbmindClientLike | null;
   private _toolCallsSucceeded = 0;
   private _lastResponse = "";
@@ -158,7 +156,6 @@ export class PiCoreTransport implements IKiroTransport {
     this.sleepRunner = opts.sleepRunner;
     this.onSleepEvent = opts.onSleepEvent;
     this.memoryClient = opts.memoryClient;
-    this.memoryClientRemote = opts.memoryClientRemote;
     this.memoryClientProvider = opts.memoryClientProvider;
     // #1619: baseline from the configured candidate's effort-style config; a
     // transport without one starts at Pi's truthful headless baseline.
@@ -254,7 +251,6 @@ export class PiCoreTransport implements IKiroTransport {
         ...(this.sleepRunner !== undefined ? { sleepRunner: this.sleepRunner } : {}),
         ...(this.onSleepEvent !== undefined ? { onSleepEvent: this.onSleepEvent } : {}),
         ...(this.memoryClient !== undefined ? { memoryClient: this.memoryClient } : {}),
-        ...(this.memoryClientRemote !== undefined ? { memoryClientRemote: this.memoryClientRemote } : {}),
         ...(this.memoryClientProvider !== undefined ? { memoryClientProvider: this.memoryClientProvider } : {}),
       });
     }

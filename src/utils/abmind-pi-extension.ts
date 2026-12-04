@@ -53,6 +53,9 @@ export interface AbmindPiExtensionOptions {
   /** Host-owned daemon client; the extension reuses it instead of opening a
    *  second default-socket connection. */
   client?: unknown;
+  /** Late-bound client getter for hosts whose daemon connection composes
+   *  after the first extension session. */
+  getClient?: () => unknown;
   remote?: boolean;
   onSleepEvent?: (event: AbmindPiSleepEvent) => void;
 }

@@ -250,7 +250,6 @@ export class PiAgentSessionStore {
   private readonly sleepRunner: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["sleepRunner"];
   private readonly onSleepEvent: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["onSleepEvent"];
   private readonly memoryClient: import("../abmind-client-contract.js").AbmindClientLike | undefined;
-  private readonly memoryClientRemote: boolean | undefined;
   private readonly memoryClientProvider: (() => import("../abmind-client-contract.js").AbmindClientLike | null) | undefined;
 
   constructor(args: {
@@ -260,14 +259,12 @@ export class PiAgentSessionStore {
     sleepRunner?: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["sleepRunner"];
     onSleepEvent?: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["onSleepEvent"];
     memoryClient?: import("../abmind-client-contract.js").AbmindClientLike;
-    memoryClientRemote?: boolean;
     memoryClientProvider?: () => import("../abmind-client-contract.js").AbmindClientLike | null;
   } = {}) {
     this.loadFactory = args.loadFactory ?? loadPiAgentSessionFactory;
     this.sleepRunner = args.sleepRunner;
     this.onSleepEvent = args.onSleepEvent;
     this.memoryClient = args.memoryClient;
-    this.memoryClientRemote = args.memoryClientRemote;
     this.memoryClientProvider = args.memoryClientProvider;
     this.cwd = args.cwd ?? process.cwd();
     // Pi's DefaultResourceLoader requires an explicit agentDir (resolution
@@ -508,17 +505,14 @@ export class PiAgentSessionStore {
       hostTurn: { kind: "user", prompt: "" },
       usesExtension: false,
     };
-    const liveMemoryClient = this.memoryClientProvider?.() ?? this.memoryClient;
-    const liveMemoryClientRemote = liveMemoryClient !== null && liveMemoryClient !== undefined
-      ? (liveMemoryClient as unknown as { hasLocalTrust?: boolean }).hasLocalTrust === false
-      : this.memoryClientRemote;
+    const getLiveClient = (): import("../abmind-client-contract.js").AbmindClientLike | null =>
+      this.memoryClientProvider?.() ?? this.memoryClient ?? null;
     const extensionFactory = init.host?.memory === true
       ? createAbtarsPiExtension({
           principalId: init.host.principalId,
           ...(this.sleepRunner !== undefined ? { sleepRunner: this.sleepRunner } : {}),
           ...(this.onSleepEvent !== undefined ? { onSleepEvent: this.onSleepEvent } : {}),
-          ...(liveMemoryClient !== undefined && liveMemoryClient !== null ? { client: liveMemoryClient } : {}),
-          ...(liveMemoryClientRemote !== undefined ? { remote: liveMemoryClientRemote } : {}),
+          getClient: getLiveClient,
           host: {
             session: () => ({
               principalId: init.host!.principalId,
