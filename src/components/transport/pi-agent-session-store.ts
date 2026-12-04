@@ -246,6 +246,8 @@ export class PiAgentSessionStore {
   private readonly live = new Map<string, LivePiAgentSession>();
   private readonly sleepRunner: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["sleepRunner"];
   private readonly onSleepEvent: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["onSleepEvent"];
+  private readonly memoryClient: import("../abmind-client-contract.js").AbmindClientLike | undefined;
+  private readonly memoryClientRemote: boolean | undefined;
 
   constructor(args: {
     loadFactory?: PiAgentSessionFactoryLoader;
@@ -253,10 +255,14 @@ export class PiAgentSessionStore {
     agentDir?: string;
     sleepRunner?: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["sleepRunner"];
     onSleepEvent?: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["onSleepEvent"];
+    memoryClient?: import("../abmind-client-contract.js").AbmindClientLike;
+    memoryClientRemote?: boolean;
   } = {}) {
     this.loadFactory = args.loadFactory ?? loadPiAgentSessionFactory;
     this.sleepRunner = args.sleepRunner;
     this.onSleepEvent = args.onSleepEvent;
+    this.memoryClient = args.memoryClient;
+    this.memoryClientRemote = args.memoryClientRemote;
     this.cwd = args.cwd ?? process.cwd();
     // Pi's DefaultResourceLoader requires an explicit agentDir (resolution
     // root for skills/prompts/themes/extension paths); with everything
@@ -500,6 +506,8 @@ export class PiAgentSessionStore {
           principalId: init.host.principalId,
           ...(this.sleepRunner !== undefined ? { sleepRunner: this.sleepRunner } : {}),
           ...(this.onSleepEvent !== undefined ? { onSleepEvent: this.onSleepEvent } : {}),
+          ...(this.memoryClient !== undefined ? { client: this.memoryClient } : {}),
+          ...(this.memoryClientRemote !== undefined ? { remote: this.memoryClientRemote } : {}),
           host: {
             session: () => ({
               principalId: init.host!.principalId,

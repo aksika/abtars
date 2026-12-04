@@ -63,6 +63,9 @@ export interface PiCoreTransportOptions {
    *  Pi extension. Absent leaves sleep unserved in this process. */
   sleepRunner?: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["sleepRunner"];
   onSleepEvent?: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["onSleepEvent"];
+  /** #1975: reuse abtars' daemon connection for the extension. */
+  memoryClient?: import("../abmind-client-contract.js").AbmindClientLike;
+  memoryClientRemote?: boolean;
 }
 
 let executionSeq = 0;
@@ -111,6 +114,8 @@ export class PiCoreTransport implements IKiroTransport {
   private _memoryToolDeps: import("../memory-store-quota.js").MemoryToolDependenciesHolder;
   private sleepRunner?: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["sleepRunner"];
   private onSleepEvent?: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["onSleepEvent"];
+  private memoryClient?: import("../abmind-client-contract.js").AbmindClientLike;
+  private memoryClientRemote?: boolean;
   private _toolCallsSucceeded = 0;
   private _lastResponse = "";
   private _intermediateText = "";
@@ -150,6 +155,8 @@ export class PiCoreTransport implements IKiroTransport {
     this.interruptIdleTimeoutMs = opts.interruptIdleTimeoutMs ?? 5000;
     this.sleepRunner = opts.sleepRunner;
     this.onSleepEvent = opts.onSleepEvent;
+    this.memoryClient = opts.memoryClient;
+    this.memoryClientRemote = opts.memoryClientRemote;
     // #1619: baseline from the configured candidate's effort-style config; a
     // transport without one starts at Pi's truthful headless baseline.
     const primary = opts.candidate;
@@ -243,6 +250,8 @@ export class PiCoreTransport implements IKiroTransport {
         ...(this.sessionFactoryLoader !== undefined ? { loadFactory: this.sessionFactoryLoader } : {}),
         ...(this.sleepRunner !== undefined ? { sleepRunner: this.sleepRunner } : {}),
         ...(this.onSleepEvent !== undefined ? { onSleepEvent: this.onSleepEvent } : {}),
+        ...(this.memoryClient !== undefined ? { memoryClient: this.memoryClient } : {}),
+        ...(this.memoryClientRemote !== undefined ? { memoryClientRemote: this.memoryClientRemote } : {}),
       });
     }
     return this.agentSessions;

@@ -289,6 +289,7 @@ export async function buildTransport(ctx: BootCtx): Promise<PhaseResult> {
       // #1975: the abmind Pi extension's sleep completions use abtars' model.
       sleepRunner: createExtensionSleepRunner(ctx),
       onSleepEvent: (event) => ctx.sleepReporter?.(event),
+      ...(ctx.client !== null ? { memoryClient: ctx.client, memoryClientRemote: (ctx.client as unknown as { hasLocalTrust?: boolean }).hasLocalTrust === false } : {}),
     });
     logInfo("main", `🔌 PiCore transport (${resolved.providerName}, model=${resolved.model})`);
     // #1572: the api route loads Pi into the abtars process — warn once when it

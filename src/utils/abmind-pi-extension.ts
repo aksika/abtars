@@ -50,6 +50,10 @@ export interface AbmindPiExtensionOptions {
   principalId?: string;
   sessionContextMaxChars?: number;
   sleepRunner?: (request: AbmindPiSleepRequest) => Promise<AbmindPiSleepResult>;
+  /** Host-owned daemon client; the extension reuses it instead of opening a
+   *  second default-socket connection. */
+  client?: unknown;
+  remote?: boolean;
   onSleepEvent?: (event: AbmindPiSleepEvent) => void;
 }
 
