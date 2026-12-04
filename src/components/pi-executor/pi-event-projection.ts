@@ -46,7 +46,10 @@ export function projectPiEvent(event: PiAgentEvent): PiEventProjection {
       if (event.willRetry) {
         return progress("auto_retry", JSON.stringify({ status: "agent_end_will_retry" }));
       }
-      return { progress: [], settleCompletion: true };
+      // The final agent_end precedes agent_settled. Settlement waits for
+      // agent_settled so extension hooks (memory capture, tool observation)
+      // finish before the owner tears the session down (#1975).
+      return IGNORE;
     case "tool_execution_start":
       return progress("tool_execution_start", JSON.stringify({ name: event.toolName }));
     case "tool_execution_end":
@@ -67,6 +70,9 @@ export function projectPiEvent(event: PiAgentEvent): PiEventProjection {
     case "summarization_retry_finished":
       return progress("summarization_retry", JSON.stringify({ status: "finished" }));
     case "agent_settled":
+      // Pi emits this after extension hooks have run, so a coding turn's
+      // memory capture and tool observation are complete before settlement.
+      return { progress: [], settleCompletion: true };
     case "turn_start":
     case "turn_end":
     case "message_start":

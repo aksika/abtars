@@ -46,6 +46,28 @@ export interface UiResponseResult {
   error?: string;
 }
 
+/** Structural slice of Pi's extension runner needed for session teardown.
+ *  `AgentSession.dispose()` invalidates extensions without emitting
+ *  `session_shutdown`; the owner must emit it first so extension-held
+ *  resources (memory session, sleep lease) are released. */
+export interface PiSessionShutdownEmitter {
+  emit(event: { type: "session_shutdown"; reason: string }): Promise<unknown>;
+}
+
+export interface PiSessionLifecycle {
+  readonly extensionRunner?: PiSessionShutdownEmitter;
+}
+
+/** Emit `session_shutdown` before the session is disposed. Best effort: a
+ *  teardown failure must not block the replacement session or process exit. */
+export async function emitPiSessionShutdown(session: PiSessionLifecycle): Promise<void> {
+  try {
+    await session.extensionRunner?.emit({ type: "session_shutdown", reason: "quit" });
+  } catch {
+    // The session is already being torn down; extension cleanup is best effort.
+  }
+}
+
 /** The client surface the executor and coding service consume. */
 export interface PiSessionClient {
   readonly closed: boolean;

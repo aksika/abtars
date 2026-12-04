@@ -16,11 +16,15 @@ import { buildPolicy } from "../tool-sandbox.js";
 import type { PiCoreToolContext } from "../transport/pi-core-tools.js";
 import { checkTool } from "../tool-sandbox.js";
 import { checkToolAvailability } from "../transport/tool-registry.js";
+import {
+  emitPiSessionShutdown,
+} from "./pi-client-contract.js";
 import type {
   NormalizedPiCompactionResult,
   PiAgentEvent,
   PiProcessTermination,
   PiSessionClient,
+  PiSessionShutdownEmitter,
   PiSessionState,
   PiUiRequest,
   UiResponseResult,
@@ -46,6 +50,7 @@ interface PiSessionLike {
   getSessionStats(): Record<string, unknown>;
   getLastAssistantText(): string | undefined;
   bindExtensions(bindings: Record<string, unknown>): Promise<void>;
+  readonly extensionRunner?: PiSessionShutdownEmitter;
 }
 
 interface PiSessionManagerLike {
@@ -71,9 +76,7 @@ interface PiFactoryLike {
   getAgentDir?: () => string;
 }
 
-type PendingUi = {
-  resolve(value: string | number | boolean | undefined): void;
-};
+type PendingUiAnswer = (value: string | number | boolean | undefined) => void;
 
 export class InProcessPiClient implements PiSessionClient {
   private factory: PiFactoryLike | null = null;
@@ -84,7 +87,8 @@ export class InProcessPiClient implements PiSessionClient {
   private readonly eventListeners = new Set<(event: PiAgentEvent) => void>();
   private readonly uiListeners = new Set<(request: PiUiRequest) => void>();
   private readonly terminationListeners = new Set<(event: PiProcessTermination) => void>();
-  private readonly pendingUi = new Map<string, PendingUi>();
+  /** One resolver per correlated UI request (dialogs and ask_orc). */
+  private readonly pendingUi = new Map<string, PendingUiAnswer>();
   private readonly unsubscribers: Array<() => void> = [];
   private readonly cwd: string;
   private sessionDir: string | undefined;
@@ -131,6 +135,10 @@ export class InProcessPiClient implements PiSessionClient {
     // Persist the header before the first turn so the executor's session-file
     // proof sees a real file, exactly as the RPC process did at startup.
     this.manager.appendCustomEntry?.("abtars-session", { initializedAt: Date.now() });
+    // Build the extension before the first session opens. The host callback
+    // reads this.manager at call time so /resume switches keep the identity of
+    // the session Pi actually opened.
+    if (this.memory) this.extensionFactory = this.buildExtensionFactory();
     await this.openSession(factory, this.manager, cwd);
     this.ready_ = true;
     logDebug(TAG, `In-process Pi session ${this.manager.getSessionId()} opened (${cwd})`);
@@ -147,9 +155,28 @@ export class InProcessPiClient implements PiSessionClient {
     return this.factory;
   }
 
+  private buildExtensionFactory(): ((pi: unknown) => void) | null {
+    return createAbtarsPiExtension({
+      principalId: this.principal,
+      host: {
+        session: () => ({
+          principalId: this.principal,
+          conversationId: this.manager?.getSessionId() ?? "unknown",
+          purpose: "work" as const,
+          origin: "main",
+          memory: this.memory,
+          serveSleep: false,
+        }),
+        turn: () => ({ kind: "user" as const, prompt: this.lastPrompt, memory: this.memory }),
+      },
+    });
+  }
+
   private async openSession(factory: PiFactoryLike, manager: PiSessionManagerLike, cwd: string): Promise<void> {
     this.unsubscribers.splice(0).forEach(unsub => unsub());
+    if (this.session !== null) await emitPiSessionShutdown(this.session);
     this.session?.dispose();
+    this.manager = manager;
     this.pageTextReset();
 
     const extensionFactories = [
@@ -171,7 +198,11 @@ export class InProcessPiClient implements PiSessionClient {
     });
     await loader.reload();
 
-    const customTools = codingCustomTools((request) => this.emitUiRequest(request), () => this.principal);
+    const customTools = codingCustomTools(
+      (request) => this.emitUiRequest(request),
+      () => this.principal,
+      this.pendingUi,
+    );
     const created = await factory.createAgentSession({
       cwd,
       agentDir: this.agentDir,
@@ -186,47 +217,9 @@ export class InProcessPiClient implements PiSessionClient {
     this.unsubscribers.push(created.session.subscribe(event => this.onSessionEvent(event)));
     await created.session.bindExtensions({
       mode: "rpc",
-      uiContext: headlessUiContext(request => this.emitUiRequest(request)) as never,
+      uiContext: headlessUiContext(request => this.emitUiRequest(request), this.pendingUi) as never,
       onError: (error: unknown) => this.emitEvent({ type: "extension_error", ...(error as Record<string, unknown>) } as unknown as PiAgentEvent),
     });
-    // The abmind extension factory is created after the session manager exists
-    // so its host seam can bind this coding session as work.
-    if (this.extensionFactory === null && this.memory) {
-      this.extensionFactory = createAbtarsPiExtension({
-        principalId: this.principal,
-        host: {
-          session: () => ({
-            principalId: this.principal,
-            conversationId: manager.getSessionId(),
-            purpose: "work" as const,
-            origin: "main",
-            memory: true,
-            serveSleep: false,
-          }),
-          turn: () => ({ kind: "user" as const, prompt: this.lastPrompt }),
-        },
-      });
-      const reloaded = await this.recreateForExtension(factory, cwd);
-      if (reloaded) return;
-    }
-  }
-
-  /** Re-open once after the extension factory is known, so its tools and
-   *  hooks are present in a fresh session. */
-  private async recreateForExtension(factory: PiFactoryLike, cwd: string): Promise<boolean> {
-    this.session?.dispose();
-    this.pageTextReset();
-    const sessionId = this.manager?.getSessionId();
-    const sessionFile = this.manager?.getSessionFile();
-    if (sessionFile !== undefined) {
-      this.manager = factory.SessionManager.open(sessionFile, this.sessionDir, cwd);
-    } else if (sessionId !== undefined) {
-      this.manager = factory.SessionManager.create(cwd, this.sessionDir, { id: sessionId });
-    } else {
-      return false;
-    }
-    await this.openSession(factory, this.manager, cwd);
-    return true;
   }
 
   private pageTextReset(): void { this.lastAssistantText = ""; }
@@ -294,16 +287,10 @@ export class InProcessPiClient implements PiSessionClient {
 
   async respondToUi(requestId: string, value: PiUiReply): Promise<UiResponseResult> {
     if (this.closed_) return { ok: false, delivery: "not_written", error: "closed" };
-    const toolResolver = pendingAsk.get(requestId);
-    if (toolResolver !== undefined) {
-      pendingAsk.delete(requestId);
-      toolResolver(value === null ? undefined : value);
-      return { ok: true, delivery: "written_unacknowledged" };
-    }
     const pending = this.pendingUi.get(requestId);
     if (pending === undefined) return { ok: false, delivery: "not_written", error: "unknown_request" };
     this.pendingUi.delete(requestId);
-    pending.resolve(value === null ? undefined : value);
+    pending(value === null ? undefined : value);
     return { ok: true, delivery: "written_unacknowledged" };
   }
 
@@ -341,9 +328,10 @@ export class InProcessPiClient implements PiSessionClient {
     for (const unsub of this.unsubscribers.splice(0)) {
       try { unsub(); } catch { /* best effort */ }
     }
+    if (this.session !== null) await emitPiSessionShutdown(this.session);
     this.session?.dispose();
     this.session = null;
-    for (const pending of this.pendingUi.values()) pending.resolve(undefined);
+    for (const pending of this.pendingUi.values()) pending(undefined);
     this.pendingUi.clear();
     const event: PiProcessTermination = { kind: "exit", code: null, signal: null };
     for (const listener of this.terminationListeners) {
@@ -399,7 +387,11 @@ function codingAuthorizationExtension() {
   };
 }
 
-function codingCustomTools(emit: (request: PiUiRequest) => void, principal: () => string) {
+function codingCustomTools(
+  emit: (request: PiUiRequest) => void,
+  principal: () => string,
+  pendingUi: Map<string, PendingUiAnswer>,
+) {
   return [
     {
       name: "tell_orc",
@@ -434,24 +426,25 @@ function codingCustomTools(emit: (request: PiUiRequest) => void, principal: () =
         if (!question) return { content: [{ type: "text" as const, text: "Error: question must contain text." }], details: {} };
         const id = `ask_orc_${randomUUID()}`;
         const answer = await new Promise<string | number | boolean | undefined>((resolve) => {
-          emit({ type: "extension_ui_request", id, method: "input", title: "Orc", placeholder: question });
+          emit({ type: "extension_ui_request", id, method: "input", title: "Ask Orc", placeholder: question });
           // The headless UI resolver is installed by the client's respondToUi.
-          pendingAsk.set(id, resolve);
+          pendingUi.set(id, resolve);
         });
-        pendingAsk.delete(id);
+        pendingUi.delete(id);
         return { content: [{ type: "text" as const, text: typeof answer === "string" ? answer : "(no answer)" }], details: {} };
       },
     },
   ];
 }
 
-const pendingAsk = new Map<string, (value: string | number | boolean | undefined) => void>();
-
-function headlessUiContext(emit: (request: PiUiRequest) => void): Record<string, unknown> {
+function headlessUiContext(
+  emit: (request: PiUiRequest) => void,
+  pendingUi: Map<string, PendingUiAnswer>,
+): Record<string, unknown> {
   const ask = (method: "select" | "confirm" | "input" | "editor", title: string, detail?: Record<string, unknown>): Promise<unknown> => {
     const id = `ui_${randomUUID()}`;
     return new Promise((resolve) => {
-      pendingAsk.set(id, resolve);
+      pendingUi.set(id, resolve);
       emit({
         type: "extension_ui_request",
         id,

@@ -694,8 +694,38 @@ describe("#1724 scheduler E2E — journey 13: complete Main-owned announcement j
     // boundary in this harness): the stub mirrors the production contract —
     // the provider's own string plus its classified outcome.
     const sessionManager = {
-      spin: async (spec: { sessionId?: string; prompt: string }) => {
+      spin: async (spec: {
+        sessionId?: string;
+        prompt: string;
+        hostTurn?: { kind: "user" | "scheduled" | "synthetic"; rawText: string; captureText?: string; memory: boolean; sessionMemory?: boolean };
+      }) => {
+        // #1975: durable capture belongs to the Pi extension. This scheduler
+        // E2E doubles that boundary so its delivery/history journey still
+        // exercises the real pipeline, scheduler and memory runtime.
+        const hostTurn = spec.hostTurn;
+        const userContent = hostTurn !== undefined ? (hostTurn.captureText ?? hostTurn.rawText) : "";
+        const captures = hostTurn !== undefined
+          && hostTurn.sessionMemory !== false
+          && hostTurn.memory === true
+          && (hostTurn.kind === "user" || hostTurn.kind === "scheduled"
+            || (hostTurn.kind === "synthetic" && !userContent.startsWith("[SESSION START]")));
+        if (captures) {
+          await mem.runtime.recordMessage({
+            role: "user",
+            content: userContent,
+            sessionId: spec.sessionId ?? session.id,
+            timestamp: Date.now(),
+          });
+        }
         const result = await (transport as { sendPrompt: (id: string, p: string) => Promise<string> }).sendPrompt(spec.sessionId ?? "", spec.prompt);
+        if (captures && result.trim() !== "") {
+          await mem.runtime.recordMessage({
+            role: "assistant",
+            content: result,
+            sessionId: spec.sessionId ?? session.id,
+            timestamp: Date.now(),
+          });
+        }
         const { classifyContent } = await import("../../components/clean-response.js");
         return { sessionId: spec.sessionId ?? "", result, outcome: classifyContent(result) };
       },

@@ -517,7 +517,9 @@ export class PiCoreTransport implements IKiroTransport {
             ? {
                 host: {
                   principalId: context.userId ?? "master",
-                  memory: context.hostTurn?.memory === true,
+                  // Session admission is global memory readiness; the per-turn
+                  // memory flag below keeps group and guest turns out.
+                  memory: context.hostTurn?.sessionMemory === true,
                   purpose: context.sessionType === "C" ? "work" as const : "conversation" as const,
                   origin: "main",
                   serveSleep: context.sessionType === "A",
@@ -632,7 +634,15 @@ export class PiCoreTransport implements IKiroTransport {
           ...(image ? { images: [{ type: "image" as const, mimeType: image.mime, data: image.base64 }] } : {}),
           onEvent: tap,
           ...(context?.hostTurn !== undefined
-            ? { host: { kind: context.hostTurn.kind, prompt: context.hostTurn.rawText, ...(context.hostTurn.recallObserver !== undefined ? { recallObserver: context.hostTurn.recallObserver } : {}) } }
+            ? {
+                host: {
+                  kind: context.hostTurn.kind,
+                  prompt: context.hostTurn.rawText,
+                  ...(context.hostTurn.captureText !== undefined ? { captureText: context.hostTurn.captureText } : {}),
+                  memory: context.hostTurn.memory,
+                  ...(context.hostTurn.recallObserver !== undefined ? { recallObserver: context.hostTurn.recallObserver } : {}),
+                },
+              }
             : {}),
         });
         clearDeadline();

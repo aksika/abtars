@@ -204,6 +204,40 @@ function releaseHold(): { promise: Promise<void>; release: () => void } {
 }
 
 /**
+ * #1946 R4 — wait for an observable route-ready signal after an owner or
+ * bridge restart instead of a reply heuristic or fixed sleep. The R1
+ * `route ready generation=` line in the bridge log is the signal; the wait
+ * is bounded by the existing owner-recovery budget and a missing signal
+ * fails the cell.
+ *
+ * `sinceMs` must be captured BEFORE the restart begins: memory composes
+ * during bridge boot (before the TUI socket exists), and the owner fixture
+ * may report re-readiness only after the bridge already reconnected, so a
+ * "now"-scoped wait can miss the very line it is waiting for. Timestamp
+ * scoping still excludes earlier generations' ready lines.
+ */
+async function waitForMemoryRouteReady(
+  ctx: PiAcceptanceContext,
+  sinceMs: number,
+  timeoutMs: number = TIMEOUTS.ownerRecoveryMs,
+): Promise<void> {
+  await waitFor(
+    async () => {
+      const tail = ctx.readBridgeLog()
+        .split("\n")
+        .filter((line) => {
+          if (line.length < 23 || !line.includes("route ready generation=")) return false;
+          const t = Date.parse(line.slice(0, 23));
+          return Number.isFinite(t) && t >= sinceMs;
+        });
+      return tail.length > 0 ? true : undefined;
+    },
+    timeoutMs,
+    "memory route ready signal in bridge log",
+  );
+}
+
+/**
  * #1946 R4 — wait for the R1 route-lost line before sending the degraded
  * turn, so "the runtime is not ready" is an observed fact rather than a
  * race against the WebSocket close event. Remote-wss only; the local
@@ -865,8 +899,8 @@ async function ownerLossDegradedMemory(ctx: PiAcceptanceContext): Promise<void> 
   }, a2));
   await sendExpectReply(ctx.tui, f2, a2, "degraded-memory reply");
   // Existing sessions keep running: the provider is reached without a
-  // per-turn memory admission, while the skipped archive write stays visible
-  // in the bridge log (#1946 R2) and out of durable history.
+  // per-turn memory admission, while the degraded turn stays out of durable
+  // history (capture is best-effort in the extension era).
   if (ctx.provider.requestCountFor(FIXTURE_MODEL_A) <= before) {
     throw new Error("degraded-memory turn did not reach the provider");
   }
@@ -879,6 +913,7 @@ async function ownerRecovery(ctx: PiAcceptanceContext): Promise<void> {
   const a3 = ctx.markers.next("F3A");
   const preLossHistory = ctx.durableHistory ?? [];
 
+  const readySince = Date.now();
   await ctx.owner.restartOwner();
 
   // #1946 R4: the bridge renegotiates memory asynchronously after the owner
@@ -886,6 +921,7 @@ async function ownerRecovery(ctx: PiAcceptanceContext): Promise<void> {
   // turn, so post-recovery durability never depends on reconnect timing.
   // Local-unix has no route signal; its runtime stays synchronously ready.
   if (ctx.lane === "remote-wss") {
+    await waitForMemoryRouteReady(ctx, readySince);
     // The degraded turn's skipped writes were never queued: now that the
     // owner is readable again they must be absent from durable history.
     const rows = await ctx.owner.conversationRows(MASTER_USER_ID, 0, 100);
@@ -924,6 +960,7 @@ async function bridgeRestart(ctx: PiAcceptanceContext): Promise<void> {
 
   // Terminate the exact bridge PID and boot the production entry point with
   // the same isolated home and owner.
+  const bootSince = Date.now();
   ctx.bridge = await ctx.restartBridge();
 
   // Reconnect the TUI client to the restarted bridge.
@@ -933,6 +970,9 @@ async function bridgeRestart(ctx: PiAcceptanceContext): Promise<void> {
   // The fresh bridge renegotiates memory at boot (before the TUI socket
   // exists); wait for its ready signal since the restart began, so hydration —
   // and the durability assertion below — never depends on boot timing.
+  if (ctx.lane === "remote-wss") {
+    await waitForMemoryRouteReady(ctx, bootSince);
+  }
 
   // #1940: restart starts the next conversation fresh — the post-restart
   // turn runs in a new in-memory Pi session whose history comes only from

@@ -305,7 +305,12 @@ export interface SpinSessionSpec {
   hostTurn?: {
     kind: "user" | "scheduled" | "synthetic";
     rawText: string;
+    /** Historical text to archive when it differs from the live prompt. */
+    captureText?: string;
+    /** Whether this turn may recall/capture. */
     memory: boolean;
+    /** Whether the session may use memory at all. */
+    sessionMemory?: boolean;
     recallObserver?: (packet: import("./abmind-client-contract.js").OwnedRecallPacketLike) => void;
   };
   // NOTE: no `stream` field. Streaming is a transport property

@@ -92,6 +92,7 @@ function makeFakeSession(toolNames: string[] = []): FakeSession {
       calls.push("setActiveToolsByName");
       activeToolNames = [...names];
     },
+    extensionRunner: { emit: vi.fn(async () => ({})) },
     get isStreaming(): boolean {
       return streaming;
     },
@@ -488,8 +489,12 @@ describe("PiAgentSessionStore (#1940)", () => {
   });
 
   it("disposes with clearQueue/abort/waitForIdle/dispose and releases the session", async () => {
+    let created: FakeSession | null = null;
     const factory = {
-      createAgentSession: vi.fn(async () => ({ session: makeFakeSession([]) })),
+      createAgentSession: vi.fn(async () => {
+        created = makeFakeSession([]);
+        return { session: created };
+      }),
       SessionManager: { inMemory: vi.fn(() => ({})) },
       SettingsManager: { inMemory: vi.fn(() => ({})) },
       ModelRuntime: {
@@ -512,6 +517,7 @@ describe("PiAgentSessionStore (#1940)", () => {
     expect(store.hasLive("k1")).toBe(true);
     await store.disposeSession("k1");
     expect(store.hasLive("k1")).toBe(false);
+    expect(created!.extensionRunner!.emit).toHaveBeenCalledWith({ type: "session_shutdown", reason: "quit" });
     const live = (store as unknown as { live: Map<string, { session: FakeSession }> }).live;
     expect(live.has("k1")).toBe(false);
     await expect(

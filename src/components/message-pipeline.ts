@@ -432,8 +432,9 @@ export async function handleInboundMessage(
       ? { rawUserText: currentTurn.rawText, volatileBlocks: currentTurn.volatileContext }
       : undefined;
     const hostSessionType = sessionType(effectiveSession);
+    const scheduledAnnouncement = isTrustedScheduledAnnouncement(msg.internal) ? msg.internal : undefined;
     const hostTurnKind: "user" | "scheduled" | "synthetic" =
-      isTrustedScheduledAnnouncement(msg.internal) ? "scheduled"
+      scheduledAnnouncement ? "scheduled"
         : isSyntheticTurnText(text) ? "synthetic"
           : "user";
     // #1975: group, guest and skill-isolated turns keep today's no-memory
@@ -446,7 +447,9 @@ export async function handleInboundMessage(
     const hostTurn = {
       kind: hostTurnKind,
       rawText: currentTurn?.rawText ?? text,
+      ...(scheduledAnnouncement?.savedText !== undefined ? { captureText: scheduledAnnouncement.savedText } : {}),
       memory: hostTurnMemory,
+      sessionMemory: deps.memoryConfig.memoryEnabled,
       recallObserver: (packet: import("./abmind-client-contract.js").OwnedRecallPacketLike): void => {
         observedRecall = packet;
       },

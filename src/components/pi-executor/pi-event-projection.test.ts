@@ -13,11 +13,15 @@ import type { PiAgentEvent } from "./pi-client-contract.js";
 import { MAX_ERROR_CHARS } from "./types.js";
 
 describe("projectPiEvent", () => {
-  describe("agent_end settlement (#1426 willRetry)", () => {
-    it("settles completion on the final agent_end (willRetry=false)", () => {
-      const proj = projectPiEvent({ type: "agent_end", messages: [], willRetry: false });
-      expect(proj.settleCompletion).toBe(true);
-      expect(proj.progress).toEqual([]);
+  describe("agent_settled settlement (#1426 willRetry)", () => {
+    it("settles completion only after agent_settled, not the final agent_end", () => {
+      const end = projectPiEvent({ type: "agent_end", messages: [], willRetry: false });
+      expect(end.settleCompletion).toBe(false);
+      expect(end.progress).toEqual([]);
+
+      const settled = projectPiEvent({ type: "agent_settled", aborted: false });
+      expect(settled.settleCompletion).toBe(true);
+      expect(settled.progress).toEqual([]);
     });
 
     it("does NOT settle when willRetry=true (Pi will auto-retry)", () => {
@@ -111,7 +115,6 @@ describe("projectPiEvent", () => {
     });
 
     it.each([
-      "agent_settled",
       "turn_start",
       "turn_end",
       "message_start",

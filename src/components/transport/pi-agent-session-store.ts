@@ -21,7 +21,10 @@
 import { mkdirSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { logDebug, logWarn } from "../logger.js";import { resolvePiInstallation, loadPiModule } from "../pi-installation.js";
+import { logDebug, logWarn } from "../logger.js";
+import { resolvePiInstallation, loadPiModule } from "../pi-installation.js";
+import { emitPiSessionShutdown } from "../pi-executor/pi-client-contract.js";
+import type { PiSessionShutdownEmitter } from "../pi-executor/pi-client-contract.js";
 import type { PiModuleSpecifier } from "../pi-installation.js";
 import { getToolDefinitions, executeToolCall, checkToolAvailability, auditSharedToolCall } from "./tool-registry.js";
 import type { ToolExecutionContext } from "./tool-registry.js";
@@ -38,8 +41,10 @@ import type { ToolFailureDiagnosticV1 } from "./tool-failure-diagnostic.js";
 import { limitPiCoreToolResult } from "./pi-core-tools.js";
 import { ProviderExecutionError, terminalFailureCodeFor } from "./provider-failure.js";
 import type { PiCoreToolContext } from "./pi-core-tools.js";
-import { recordDeliveredRecall } from "../answer-evidence.js";
+import { recordDeliveredRecall, recordToolEvidence } from "../answer-evidence.js";
 import { getInstanceName } from "../soul-bundle.js";
+import { abmind } from "../../utils/abmind-lazy.js";
+import type { OwnedRecallPacketLike } from "../abmind-client-contract.js";
 import { createAbtarsPiExtension } from "../../utils/abmind-pi-extension.js";
 import type { AbmindPiTurnHost } from "../../utils/abmind-pi-extension.js";
 import type { ModelCandidate } from "./model-candidates.js";
@@ -102,6 +107,8 @@ export interface PiAgentSessionLike {
   setActiveToolsByName(toolNames: string[]): void;
   /** #1975: bind extension hooks after creation (session_start fires here). */
   bindExtensions(bindings: Record<string, unknown>): Promise<void>;
+  /** Pi's extension runner; used to emit session_shutdown before dispose. */
+  readonly extensionRunner?: PiSessionShutdownEmitter;
   readonly isStreaming: boolean;
 }
 
@@ -507,11 +514,25 @@ export class PiAgentSessionStore {
     };
     const getLiveClient = (): import("../abmind-client-contract.js").AbmindClientLike | null =>
       this.memoryClientProvider?.() ?? this.memoryClient ?? null;
+    // Explicit memory_recall results are tool evidence for the current
+    // execution, exactly like automatic recall from the same turn.
+    const recordExplicitRecall = (packet: OwnedRecallPacketLike): void => {
+      const executionId = placeholder.authority.current?.executionId;
+      if (!executionId) return;
+      const ownedRefKey = (abmind() as unknown as { ownedRefKey?: (ref: unknown) => string } | null)?.ownedRefKey;
+      if (typeof ownedRefKey !== "function") return;
+      const hits = packet.items
+        .map((item) => ownedRefKey(item.ref))
+        .filter((ref): ref is string => typeof ref === "string" && ref.length > 0)
+        .map((ref) => ({ ref }));
+      if (hits.length > 0) recordToolEvidence(executionId, hits);
+    };
     const extensionFactory = init.host?.memory === true
       ? createAbtarsPiExtension({
           principalId: init.host.principalId,
           ...(this.sleepRunner !== undefined ? { sleepRunner: this.sleepRunner } : {}),
           ...(this.onSleepEvent !== undefined ? { onSleepEvent: this.onSleepEvent } : {}),
+          onRecallDelivered: recordExplicitRecall,
           getClient: getLiveClient,
           host: {
             session: () => ({
@@ -726,6 +747,7 @@ export class PiAgentSessionStore {
     try {
       await record.session.waitForIdle();
     } catch { /* best effort */ }
+    await emitPiSessionShutdown(record.session);
     try {
       record.unsubscribe();
     } catch { /* best effort */ }

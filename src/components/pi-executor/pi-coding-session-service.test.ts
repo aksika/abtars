@@ -81,7 +81,15 @@ const fake = vi.hoisted(() => {
     subscribe(cb: (e: unknown) => void): () => void { this.subs.add(cb); return () => this.subs.delete(cb); }
     onUiRequest(cb: (e: unknown) => void): () => void { this.uiCbs.add(cb); return () => this.uiCbs.delete(cb); }
     emitTermination(e: unknown): void { for (const cb of [...this.termCbs]) cb(e); }
-    emitEvent(e: unknown): void { for (const cb of [...this.subs]) cb(e); }
+    emitEvent(e: unknown): void {
+      for (const cb of [...this.subs]) cb(e);
+      // Pi emits agent_settled after the final agent_end and after extension
+      // hooks. Mirror that order so settlement tests exercise the real point.
+      const event = e as { type?: string; willRetry?: boolean };
+      if (event.type === "agent_end" && event.willRetry === false) {
+        for (const cb of [...this.subs]) cb({ type: "agent_settled", aborted: false });
+      }
+    }
     static reset(): void {
       FakeClient.instances = [];
       FakeClient.defaultState = { sessionId: "fresh-process", sessionFile: undefined, isStreaming: false, isCompacting: false };

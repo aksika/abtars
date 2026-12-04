@@ -92,6 +92,8 @@ export function createSleepHandle(opts: SleepOpts): SleepHandle {
   let starting = false;
   let progress: SleepProgress | null = null;
   let currentRunId: string | null = null;
+  /** A run served by the extension, without a local startManual() call. */
+  let externalActive = false;
   let abortController = new AbortController();
   let settleCompletion: (outcome: SleepCycleOutcome) => void = () => {};
   let completion = Promise.resolve<SleepCycleOutcome>({ status: "unknown", failedSteps: [] });
@@ -223,7 +225,7 @@ export function createSleepHandle(opts: SleepOpts): SleepHandle {
   }
 
   return {
-    get isActive() { return running; },
+    get isActive() { return running || externalActive; },
     get progress() { return progress; },
     async startManual({ fresh, resume }, runOptions?): Promise<SleepStartResult> {
       const env = getEnv();
@@ -234,7 +236,12 @@ export function createSleepHandle(opts: SleepOpts): SleepHandle {
       // #1975 M5: abmind's standing lease runs cycles without an abtars
       // dispatcher; the extension reports lifecycle so the Kanban card and
       // /sleep progress stay truthful.
+      // A manual run already has its own event poller and card; the extension
+      // observes the same run and must not create a second card or clear the
+      // local progress.
+      if (running) return;
       if (event.type === "request") {
+        externalActive = true;
         writeSleepStatus("sleeping");
         progress = { percent: 50, step: event.stepId ?? "sleep" };
         if (externalCard === null) externalCard = startSleepCard();
@@ -246,7 +253,8 @@ export function createSleepHandle(opts: SleepOpts): SleepHandle {
         } as never);
         return;
       }
-      if (event.type === "completed" || event.type === "failed" || event.type === "stopped") {
+      if (event.type === "completed" || event.type === "failed" || event.type === "stopped" || event.type === "lease_lost") {
+        externalActive = false;
         progress = null;
         writeSleepStatus("awake");
         if (externalCard !== null) {

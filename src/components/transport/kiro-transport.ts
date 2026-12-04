@@ -42,7 +42,13 @@ export interface PromptRequestContext {
   hostTurn?: {
     kind: "user" | "scheduled" | "synthetic";
     rawText: string;
+    /** Historical text to archive when it differs from the live prompt. */
+    captureText?: string;
+    /** Whether this turn may recall/capture. */
     memory: boolean;
+    /** Whether the session may use memory at all. This decides whether the
+     *  extension is loaded; `memory` above decides each turn. */
+    sessionMemory?: boolean;
     recallObserver?: (packet: import("../abmind-client-contract.js").OwnedRecallPacketLike) => void;
   };
   /** #1502 Task 10: task-local cwd/env; never mutate process.env. */

@@ -21,6 +21,10 @@ export interface AbmindPiSessionHost {
 export interface AbmindPiTurnHost {
   kind: "user" | "scheduled" | "synthetic";
   prompt: string;
+  /** Text to archive when it differs from the live prompt. */
+  captureText?: string;
+  /** Per-turn memory admission (group/guest/skill turns stay out). */
+  memory?: boolean;
   recallObserver?: (packet: OwnedRecallPacketLike) => void;
 }
 
@@ -58,6 +62,8 @@ export interface AbmindPiExtensionOptions {
   getClient?: () => unknown;
   remote?: boolean;
   onSleepEvent?: (event: AbmindPiSleepEvent) => void;
+  /** Successful explicit memory_recall packets, for answer-support evidence. */
+  onRecallDelivered?: (packet: OwnedRecallPacketLike) => void;
 }
 
 export type AbmindPiExtensionFactory = (pi: unknown) => void;
