@@ -104,6 +104,20 @@ describe("resolvePiInstallation", () => {
     }
   });
 
+  it("rejects any version below the compatibility pin", () => {
+    const { bin } = piInstallationFixture("0.1.0");
+    const originalPath = process.env.PATH;
+    process.env.PATH = bin;
+    try {
+      expect(resolvePiInstallation({ useCache: false })).toMatchObject({
+        state: "below-minimum",
+        observedVersion: "0.1.0",
+      });
+    } finally {
+      process.env.PATH = originalPath;
+    }
+  });
+
   it("rejects malformed package versions without executing Pi", () => {
     const { bin } = piInstallationFixture("not-a-version");
     const originalPath = process.env.PATH;

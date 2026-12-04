@@ -337,7 +337,7 @@ export function resolvePiInstallation(options?: { useCache?: boolean }): PiInsta
   }
 
   const cmp = compareSemver(pkgVersion, PI_COMPATIBILITY.pinnedVersion);
-  if (cmp === -1) {
+  if (cmp < 0) {
     return {
       state: "below-minimum",
       executable,
