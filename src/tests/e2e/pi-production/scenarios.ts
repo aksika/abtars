@@ -949,9 +949,12 @@ async function bridgeRestart(ctx: PiAcceptanceContext): Promise<void> {
     await sendExpectReply(ctx.tui, b3marker, a3, "post-restart reply");
   } catch (err) {
     // #1530 pattern: the restart/reconnect boundary can surface one stale
-    // aborted attempt before the fresh session accepts the turn. Re-enqueue
-    // the same script and retry once; a deterministic product failure still
-    // fails on the retry.
+    // aborted attempt against the old listener before the fresh bridge owns
+    // the socket. Drop the stale TUI connection, reattach to the new bridge,
+    // re-enqueue the same script, and retry once; a deterministic product
+    // failure still fails on the retry.
+    ctx.tui.close();
+    await ctx.tui.connect("resume");
     ctx.provider.enqueue(restartScript());
     await sendExpectReply(ctx.tui, b3marker, a3, "post-restart reply (restart retry)");
   }
