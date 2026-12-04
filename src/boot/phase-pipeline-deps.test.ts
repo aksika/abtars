@@ -21,25 +21,13 @@ function memoryState(state: "ready" | "disabled" | "unavailable") {
 }
 
 describe("phasePipelineDeps memory composition (#1940 R1)", () => {
-  it("clears the holder before closing the old quota", () => {
+  it("clears the late-bound memory holder", () => {
     const ctx = createBootCtx();
-    const order: string[] = [];
-
-    ctx.memoryToolDependencies.current = {
-      runtime: {} as never,
-      quota: {} as never,
-    };
-    ctx.memoryStoreQuota = {
-      close: () => {
-        order.push(ctx.memoryToolDependencies.current === null ? "cleared" : "stale");
-      },
-    } as never;
+    ctx.memoryToolDependencies.current = { runtime: {} as never };
 
     clearMemoryToolDependencies(ctx);
 
-    expect(order).toEqual(["cleared"]);
     expect(ctx.memoryToolDependencies.current).toBeNull();
-    expect(ctx.memoryStoreQuota).toBeNull();
   });
 
   it("#1940: no durable-context capability gate — memory readiness is decided at negotiation", async () => {

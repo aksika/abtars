@@ -183,6 +183,9 @@ export class AbtarsSignedWssClient implements AbmindClientLike {
 
   readonly privateMemory: AbmindPrivateMemoryLike;
   readonly sleep: AbmindSleepLike;
+  readonly lifecycle: {
+    react: (input: import("./abmind-client-contract.js").AbmindLifecycleReactInput, key?: string) => Promise<unknown>;
+  };
 
   constructor(profile: WssProfile, outboxFilePath: string, options: AbtarsWssClientOptions = {}) {
     this.profile = {
@@ -242,6 +245,10 @@ export class AbtarsSignedWssClient implements AbmindClientLike {
       // signed peers at dispatch, so these always fail closed on a peer route.
       findSealedSecrets: (p) => this.call("private.findSealedSecrets", p),
       resolveSealedSecret: (p) => this.call("private.resolveSealedSecret", p),
+    };
+
+    this.lifecycle = {
+      react: (input, key) => this.call("private.lifecycleReact", input, key),
     };
 
     this.sleep = {

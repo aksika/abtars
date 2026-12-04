@@ -382,7 +382,7 @@ export class PiAgentSessionStore {
     sandboxPolicy: SandboxPolicy,
     extensionEnabled: boolean,
   ): Array<Record<string, unknown>> {
-    const sharedToolNames = new Set(["memory_recall", "memory_store", "secret_find"]);
+    const sharedToolNames = new Set(["memory_recall", "memory_store", "memory_correct", "secret_find"]);
     const definitions = getToolDefinitions()
       .filter(descriptor => !(extensionEnabled && sharedToolNames.has(descriptor.name)));
     const tools: Array<Record<string, unknown>> = [];
@@ -583,13 +583,13 @@ export class PiAgentSessionStore {
       customTools,
       // Exactly the authorized tools: nothing else is declared or callable.
       tools: extensionFactory !== null
-        ? [...toolNames, "memory_recall", "memory_store", "secret_find"]
+        ? [...toolNames, "memory_recall", "memory_store", "memory_correct", "secret_find"]
         : toolNames,
       noTools: "all",
     });
     placeholder.session = created.session;
     placeholder.allToolNames = extensionFactory !== null
-      ? [...toolNames, "memory_recall", "memory_store", "secret_find"]
+      ? [...toolNames, "memory_recall", "memory_store", "memory_correct", "secret_find"]
       : toolNames;
     placeholder.unsubscribe = created.session.subscribe((event) => this.handleSessionEvent(placeholder, event));
     // #1975: Pi emits extension session hooks only after bindExtensions.
@@ -962,7 +962,7 @@ export function abtarsToolAuthorizationExtension(record: {
       const holder = record.authority.current;
       if (!holder) return { block: true, reason: "no live turn authority" };
       const name = typeof event.toolName === "string" ? event.toolName : "";
-      if (name === "memory_recall" || name === "memory_store" || name === "secret_find") {
+      if (name === "memory_recall" || name === "memory_store" || name === "memory_correct" || name === "secret_find") {
         const input = event.input && typeof event.input === "object" && !Array.isArray(event.input)
           ? event.input as Record<string, unknown>
           : {};

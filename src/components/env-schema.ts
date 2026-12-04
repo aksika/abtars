@@ -83,16 +83,6 @@ const SCHEMA: readonly EnvVarDef[] = [
   { env: "MEMORY", type: "string", default: "abmind", description: "Memory provider: 'abmind' (default) or 'none'" },
   { env: "ACTIVE_MEMORY", type: "bool", default: "true", description: "Enable ambient recall on every turn" },
 
-  // ── ABM-L rendering (abmind, read by abmind directly) ──
-  { env: "ABML_VERSION", type: "string", default: "plain", description: "ABM-L codec: plain | v0 | v1" },
-  { env: "ABML_MIN_CHARS", type: "int", default: "100", description: "Min chars before ABM-L compression kicks in (v0)" },
-
-  // ── Three-tier context assembly (#348, abmind) ──
-  { env: "CONTEXT_TIER_ENABLED", type: "bool", default: "true", description: "Enable three-tier context assembly (#348)" },
-  { env: "CONTEXT_TIER_TAIL", type: "int", default: "20", description: "Last N turns kept verbatim (#348 tail)" },
-  { env: "CONTEXT_TIER_MIDDLE", type: "int", default: "50", description: "Next M turns rendered as ABM-L (#348 middle)" },
-  { env: "COMPACTION_LLM_ENABLED", type: "bool", default: "false", description: "LLM refinement for middle-tier rendering (#348 Phase 2)" },
-
   // ── Sleep ──
   { env: "SLEEP_QUALITY", type: "string", description: "Sleep quality override" },
 

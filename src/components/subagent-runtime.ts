@@ -117,8 +117,8 @@ export class SubagentRuntime {
 
   /** #1552: late-bound memory-tool dependencies holder; lazy transports
    *  created after boot composition receive the shared holder. */
-  private _memoryToolDeps: import("./memory-store-quota.js").MemoryToolDependenciesHolder = { current: null };
-  setMemoryToolDependencies(holder: import("./memory-store-quota.js").MemoryToolDependenciesHolder): void {
+  private _memoryToolDeps: import("./memory-tool-deps.js").MemoryToolDependenciesHolder = { current: null };
+  setMemoryToolDependencies(holder: import("./memory-tool-deps.js").MemoryToolDependenciesHolder): void {
     this._memoryToolDeps = holder;
   }
 

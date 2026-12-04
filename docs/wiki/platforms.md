@@ -11,7 +11,7 @@ abTARS connects to messaging platforms and routes messages through the AI model 
 
 ## Telegram
 
-Full-featured: voice messages (STT/TTS), emoji reactions for memory scoring, inline keyboard pickers for model switching, edit-in-place streaming.
+Full-featured: voice messages (STT/TTS), emoji reactions that update supporting memories' emotion, inline keyboard pickers for model switching, edit-in-place streaming.
 
 **Config:** `TELEGRAM_ALLOWED_USER_IDS` in `~/.abtars/config/.env`. The bot token itself is a credential — store it in abTARS's local credential storage:
 

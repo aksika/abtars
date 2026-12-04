@@ -226,18 +226,12 @@ export async function phasePipelineDeps(ctx: BootCtx): Promise<PhaseResult> {
     }
   }
 
-  // #1552: compose the memory-tool dependency holder (runtime + durable
-  // quota) once memory initialization has resolved. A stale quota service
-  // from a prior boot is closed first; tool turns always read the current
-  // holder, so a null holder after shutdown fails closed with
-  // private_write_unavailable.
+  // #1552/#1980: compose the late-bound memory runtime once initialization
+  // has resolved. A null holder after shutdown fails closed.
   clearMemoryToolDependencies(ctx);
-  const { MemoryStoreQuota } = await import("../components/memory-store-quota.js");
-  const quota = new MemoryStoreQuota();
-  ctx.memoryStoreQuota = quota;
-  ctx.memoryToolDependencies.current = { runtime: ctx.memoryRuntime, quota };
+  ctx.memoryToolDependencies.current = { runtime: ctx.memoryRuntime };
   ctx.runtime.setMemoryToolDependencies(ctx.memoryToolDependencies);
-  logInfo("boot", "Memory-tool dependencies composed (runtime + store quota)");
+  logInfo("boot", "Memory-tool dependencies composed");
 
   // #907: Register Nerve notification listeners for Orc
   await import("../components/spin-notifications.js");

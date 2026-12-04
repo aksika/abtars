@@ -1,5 +1,4 @@
 import { logWarn } from "../logger.js";
-import { recordDeliveredRecall } from "../answer-evidence.js";
 import { PI_CORE_TOOL_RESULT_MAX_CHARS } from "./tool-result-limits.js";
 import type { AgentTool, AgentToolResult } from "./pi-core-types.js";
 
@@ -50,7 +49,7 @@ export interface PiCoreToolContext {
   /** #1552: trusted session type supplied by Spin; absent types fail closed. */
   sessionType?: import("../spin-types.js").SessionType;
   /** #1552: late-bound memory-tool dependencies (runtime + quota). */
-  memoryToolDeps?: import("../memory-store-quota.js").MemoryToolDependenciesHolder;
+  memoryToolDeps?: import("../memory-tool-deps.js").MemoryToolDependenciesHolder;
   /** #1629: trusted tool authorization mode (from Spin via the transport). */
   authorizationMode?: import("../action-gate.js").ToolAuthorizationMode;
   /** #1680: host-owned one-shot turn control — intent satisfaction stops the
@@ -183,19 +182,6 @@ function definitionToAgentTool(descriptor: PortToolDescriptor, context: PiCoreTo
           logWarn(TAG, `Tool ${descriptor.name} failed [${diag.execution_id}]: ${diag.reason}${diag.command_fingerprint ? " fp:" + diag.command_fingerprint : ""}`);
         }
 
-        if (descriptor.name === "memory_store") {
-          try {
-            const parsed = JSON.parse(result) as { stored?: boolean };
-            const classification = Number(params["classification"] ?? params["class"] ?? 1);
-            if (parsed.stored === true && classification >= 2 && typeof params["translated"] === "string") {
-              context.safety.recordClassifiedStoreLiteral(params["translated"]);
-            }
-          } catch {
-            // Store results are still returned normally; only valid success
-            // envelopes can create a scrub literal.
-          }
-        }
-
         const outcome = context.safety.afterTool(descriptor.name, result);
         outcomeRecorded = true;
         if (outcome.decision === "error") {
@@ -212,9 +198,6 @@ function definitionToAgentTool(descriptor: PortToolDescriptor, context: PiCoreTo
         context.onToolSuccess?.();
 
         const delivered = limitPiCoreToolResult(descriptor.name, result);
-        if (descriptor.name === "memory_recall" && !lastDiag && !signal?.aborted && !context.signal?.aborted) {
-          recordDeliveredRecall(context.executionId, delivered);
-        }
         return {
           content: [{ type: "text", text: delivered }],
           details: { tool: descriptor.name },
@@ -253,10 +236,6 @@ export function createPiAgentTools(context: PiCoreToolContext): AgentTool[] {
     // remains authoritative; this filter only improves model behavior.
     if (!checkToolAvailability(def.name, context).allowed) continue;
 
-    // #1552 R1: memory_store is only ever presented to Main (A) and Dreamy
-    // (D). Every other type — including missing/forged types — does not see
-    // the tool, so a model cannot even attempt it through the schema.
-    if (def.name === "memory_store" && context.sessionType !== "A" && context.sessionType !== "D") continue;
     // #1660: secret_find is Main-only; its execution-time gate is mirrored at
     // presentation so non-Main models never see the schema.
     if (def.name === "secret_find" && context.sessionType !== "A") continue;

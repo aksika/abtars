@@ -7,12 +7,11 @@ import { randomUUID } from "node:crypto";
 import { appendFileSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
 import { homedir } from "node:os";
-import { logDebug, logWarn, redactSecrets } from "../logger.js";
+import { redactSecrets } from "../logger.js";
 import { logAndSwallow } from "../log-and-swallow.js";
 import { checkTool, auditDeny, type SandboxPolicy } from "../tool-sandbox.js";
 import { authorizeA2ATool, authorizePath, resolveAuthorizationOrigin } from "../authorization.js";
 import { getMasterUserId } from "../master-user.js";
-import { isDefinitivePreDispatchFailure } from "../memory-runtime.js";
 import { runBashCommand } from "../bash-runner.js";
 import type { ToolExecutionScope } from "../tasks/task-package.js";
 import type { OrcInvocationContextV2 } from "../orc-project/orc-project-contracts.js";
@@ -98,7 +97,7 @@ export interface ToolExecutionContext {
   /** #1552: trusted session type (from Spin); missing/invalid fails closed for memory_store. */
   sessionType?: import("../spin-types.js").SessionType;
   /** #1552: late-bound memory-tool dependencies (runtime + quota). */
-  memoryToolDeps?: import("../memory-store-quota.js").MemoryToolDependenciesHolder;
+  memoryToolDeps?: import("../memory-tool-deps.js").MemoryToolDependenciesHolder;
   /** #1629/#1663: trusted tool authorization mode (from Spin via the Pi tool
    *  context). Never read from tool arguments. `unverified` is reserved for a
    *  card-backed execution whose scheduled provenance could not be confirmed. */
@@ -238,31 +237,8 @@ function optionalStringValue(value: unknown): string | undefined {
   return value === undefined || value === null ? undefined : stringValue(value);
 }
 
-/** #1895 — ingress guard for the memory_recall keywords array: non-empty,
- * every element a non-blank string. Accepted arrays cross verbatim. */
-function isNonBlankStringArray(value: unknown): value is string[] {
-  return Array.isArray(value) && value.length > 0 &&
-    value.every((entry): entry is string => typeof entry === "string" && entry.trim().length > 0);
-}
-
 const CLI_TIMEOUT_MS = 60_000;
-const MEMORY_TOOL_ERROR_MAX = 512;
 
-function boundedMemoryToolError(err: unknown): string {
-  const raw = err instanceof Error
-    ? err.message
-    : err && typeof err === "object" && "message" in err && typeof (err as { message?: unknown }).message === "string"
-      ? (err as { message: string }).message
-      : String(err);
-  const redacted = redactSecrets(raw);
-  return redacted.length <= MEMORY_TOOL_ERROR_MAX
-    ? redacted
-    : `${redacted.slice(0, MEMORY_TOOL_ERROR_MAX - 3)}...`;
-}
-
-// #1266: when no in-process memory backend is wired, return this error
-// rather than silently shelling out to a CLI on PATH we don't trust.
-const MEMORY_BACKEND_ERROR = "memory backend not initialized — abmind failed to load or below supported floor";
 
 // #1797: fixed-command CLI spawn. cmd carries the display/audit spelling
 // only and is never parsed; argv is the execution boundary — no shell, no
@@ -362,263 +338,9 @@ const bashTool: ToolDefinition = {
 
 /** #1552: resolve the current memory-tool dependencies from the execution
  *  context's late-bound holder. A null holder fails closed. */
-function memoryDeps(context?: ToolExecutionContext): import("../memory-store-quota.js").MemoryToolDependencies | null {
+function memoryDeps(context?: ToolExecutionContext): import("../memory-tool-deps.js").MemoryToolDependencies | null {
   return context?.memoryToolDeps?.current ?? null;
 }
-
-const PRIVATE_WRITE_UNAVAILABLE = {
-  stored: false,
-  code: "private_write_unavailable",
-  retryable: false,
-  message: "Explicit memory storage is unavailable in this runtime. Do not retry this call.",
-};
-
-/** #1659: pre-dispatch inline guards carry a synthetic requestId — no transport
- *  request was issued, so no server id exists, but the structured contract
- *  requires the field to be present. */
-function preDispatchRequestId(): string {
-  return `pre-dispatch-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
-}
-
-const memoryStoreTool: ToolDefinition = {
-  name: "memory_store",
-  description: "Store a memory. Use after learning something about the user, their preferences, decisions, or facts worth remembering. For credentials (classification=3) provide the EXACT value in 'original' and a short descriptive 'label' — never a paraphrase of the value; the label is what you will search by later.",
-  parameters: {
-    type: "object",
-    properties: {
-      translated: { type: "string", description: "Memory content in English" },
-      original: { type: "string", description: "Memory content in original language (if not English). For classification=3 this is the exact credential value — required." },
-      type: { type: "string", enum: ["fact", "preference", "decision", "experience", "skill", "relationship", "goal"], description: "Memory type" },
-      emotion: { type: "integer", description: "Emotion score -5 to +5 (0=neutral)" },
-      confidence: { type: "integer", description: "Confidence 1-5 (3=default)" },
-      classification: { type: "integer", minimum: 0, maximum: 3, description: "0=public (general knowledge), 1=internal (default), 2=confidential (personal preferences, habits, opinions about specific users), 3=secret (credentials, API keys, tokens, passwords — store IMMEDIATELY with exact string in 'original', never paraphrase, never wait for Dreamy)" },
-      label: { type: "string", description: "Required for classification=3: a short descriptive label that does NOT contain the value (e.g. \"OpenRouter API key\"). Searched via secret_find." },
-      keyword: { type: "string", description: "Optional for classification=3: non-sensitive retrieval keyword." },
-    },
-    required: ["type"],
-  },
-  async execute(args, context): Promise<string> {
-    // #1552 R1: execution-time allowlist — a forged or direct call with any
-    // other (or missing) session type fails closed without touching quota.
-    const sessionType = context?.sessionType;
-    if (sessionType !== "A" && sessionType !== "D") {
-      return JSON.stringify({ stored: false, code: "memory_store_not_allowed", retryable: false });
-    }
-    // #1660: class-3 stores are Main-only — a Dreamy session cannot mint
-    // credentials, matching secret_find's own session-type gate.
-    const rawClassification = args["classification"];
-    const classification = rawClassification === undefined || rawClassification === null || stringValue(rawClassification).trim() === ""
-      ? 1
-      : Number(rawClassification);
-    if (!Number.isSafeInteger(classification) || classification < 0 || classification > 3) {
-      return JSON.stringify({ stored: false, code: "memory_validation", retryable: false, action: "fix_input", stage: "pre_dispatch", requestId: preDispatchRequestId(), message: "classification must be an integer from 0 to 3" });
-    }
-    const isSecret = classification >= 3;
-    if (isSecret && sessionType !== "A") {
-      return JSON.stringify({ stored: false, code: "memory_store_not_allowed", retryable: false });
-    }
-    const deps = memoryDeps(context);
-    if (!deps || !deps.runtime.supports("instantStore")) {
-      return JSON.stringify(PRIVATE_WRITE_UNAVAILABLE);
-    }
-    const userId = context?.userId ?? getMasterUserId();
-    const label = stringValue(args["label"] ?? "").trim();
-    if (isSecret && !label) {
-      return JSON.stringify({ stored: false, code: "memory_validation", retryable: false, action: "fix_input", stage: "pre_dispatch", requestId: preDispatchRequestId(), message: "class-3 memory_store requires a descriptive label that does not contain the value" });
-    }
-    // #1660: at class 3, original is the exact value (required) and the
-    // `original ?? translated` fallback must NOT apply — otherwise the label
-    // silently becomes the value. The runtime's sealed projection encrypts it.
-    const original = stringValue(args["original"]);
-    if (isSecret && !original) {
-      return JSON.stringify({ stored: false, code: "memory_validation", retryable: false, action: "fix_input", stage: "pre_dispatch", requestId: preDispatchRequestId(), message: "class-3 memory_store requires the exact credential value in 'original'" });
-    }
-    if (!isSecret && !stringValue(args["translated"]).trim()) {
-      return JSON.stringify({ stored: false, code: "memory_validation", retryable: false, action: "fix_input", stage: "pre_dispatch", requestId: preDispatchRequestId(), message: "memory_store requires translated content" });
-    }
-    const storeOnce = async (): Promise<import("../memory-runtime.js").InstantStoreResult> => deps.runtime.instantStore({
-      userId,
-      contentEn: isSecret ? label : stringValue(args["translated"]),
-      contentOriginal: isSecret ? original : stringValue(args["original"] ?? args["translated"]),
-      memoryType: stringValue(args["type"] ?? "fact"),
-      emotionScore: parseInt(stringValue(args["emotion"] ?? "0"), 10),
-      confidence: parseInt(stringValue(args["confidence"] ?? "3"), 10),
-      classification,
-      sealedLabel: isSecret ? label : undefined,
-      sealedKeyword: isSecret ? optionalStringValue(args["keyword"]) : undefined,
-    });
-
-    // #1552 R2/R5: Main reserves exactly once before the first attempt; the
-    // FTS rebuild/retry stays inside the same reservation. Dreamy bypasses
-    // quota reservation entirely.
-    let reservationId: string | undefined;
-    if (sessionType === "A") {
-      const reserved = deps.quota.reserve(userId);
-      if (reserved.kind === "limited") {
-        return JSON.stringify({
-          stored: false,
-          code: "memory_store_quota_exceeded",
-          retryable: false,
-          limit: reserved.limit,
-          used: reserved.used,
-          retry_after: new Date(reserved.retryAfter).toISOString(),
-        });
-      }
-      if (reserved.kind === "unavailable") {
-        return JSON.stringify({
-          stored: false,
-          code: "memory_store_quota_unavailable",
-          retryable: false,
-          reason: reserved.reason,
-        });
-      }
-      reservationId = reserved.id;
-    }
-    try {
-      const result = await storeOnce();
-
-      // #706/#1659: FTS corruption self-heal may run only for a definitive
-      // typed pre-dispatch FTS failure — never from a substring match on an
-      // unknown post-dispatch message. The reservation stays pending across
-      // the retry and is finalized exactly once by the exhaustive rule.
-      if (!result.stored
-        && isDefinitivePreDispatchFailure(result.code, result.stage)
-        && /fts5|corruption/i.test(result.message)
-        && deps.runtime.supports("rebuildFts")) {
-        try {
-          await deps.runtime.rebuildFtsIndexes();
-          logWarn("tool-registry", "FTS corruption detected — rebuilt indexes, retrying store");
-          const retried = await storeOnce();
-          if (reservationId) finalizeStoreQuota(deps, reservationId, retried);
-          return JSON.stringify(retried);
-        } catch (retryErr) { /* fall through to the finalize below */ }
-      }
-
-      // #1552 R3/R5: only a final stored:true commits the reservation.
-      // Definitive failures (typed rejection, proven pre-dispatch refusal)
-      // release it so it does not count; an outcome-unknown store commits
-      // conservatively because the mutation may have been accepted (#1659).
-      if (reservationId) finalizeStoreQuota(deps, reservationId, result);
-      return JSON.stringify(result);
-    } catch (err) {
-      // An unclassified thrown error after invoking the client may have
-      // committed: commit the reservation conservatively and surface
-      // `unknown` — never release on the assumption it failed.
-      if (reservationId) deps.quota.commit(reservationId);
-      return JSON.stringify({ error: boundedMemoryToolError(err) });
-    }
-  },
-};
-
-/**
- * #1659: exhaustive quota finalization for one memory-store attempt.
- * - success -> commit;
- * - definitive rejection / proven pre-dispatch refusal -> release;
- * - outcome_unknown (or anything else) -> commit conservatively.
- */
-function finalizeStoreQuota(
-  deps: import("../memory-store-quota.js").MemoryToolDependencies,
-  reservationId: string,
-  result: import("../memory-runtime.js").InstantStoreResult,
-): void {
-  if (result.stored === true) {
-    deps.quota.commit(reservationId);
-    return;
-  }
-  if (isDefinitivePreDispatchFailure(result.code, result.stage)) {
-    deps.quota.release(reservationId);
-    return;
-  }
-  deps.quota.commit(reservationId);
-}
-
-const memoryRecallTool: ToolDefinition = {
-  name: "memory_recall",
-  description: "Search long-term memory for relevant facts, preferences, and past conversations. Returns the owner packet: status, owner-rendered text, and source-safe refs. Verify one claim per call with focused keywords: a combined multi-claim query can bury individual facts, and a fact missing from one broad search is inconclusive, never proof it was never stored. Preserve evidence from earlier successful reads; a cautionary lesson is not a contradiction. Distinguish a remembered joke from an actual event and correct claims only when evidence warrants it. When your answer uses returned memories, end that answer or text segment with [SUPPORT: ref, ...], using only their ref values. Do not declare unused results.",
-  parameters: {
-    type: "object",
-    properties: {
-      // #1928 M4 — explicit tools select normal/full; the keywords cross
-      // verbatim as the anchor. The free-text query is the deprecated
-      // alternative, split into keywords at arrival.
-      keywords: { type: "array", items: { type: "string" }, description: "Discrete search keywords (preferred). Non-empty, non-blank strings; wins over query." },
-      query: { type: "string", description: "Deprecated: free-text query, split into keywords at arrival. Prefer keywords." },
-      profile: { type: "string", enum: ["recall_normal", "recall_full"], description: "Deliberate breadth: normal precision (default) or full expansion." },
-      limit: { type: "integer", description: "Max results (default 10, bounded by the profile ceiling)" },
-    },
-    required: [],
-  },
-  async execute(args, context): Promise<string> {
-    const runtime = memoryDeps(context)?.runtime;
-    if (!runtime || !runtime.supports("recall")) {
-      return JSON.stringify({ error: MEMORY_BACKEND_ERROR });
-    }
-    try {
-      const t0 = Date.now();
-      const userId = context?.userId ?? getMasterUserId();
-      // #1790: peer identities resolve their disclosure ceiling from
-      // peers.json via the single cap helper — never from the user registry
-      // (peer:* ids have no UserEntry) and never from model arguments
-      // (the schema exposes no identity/capability fields). Peer lookup takes
-      // precedence even if a users.json entry happens to use that ID.
-      // Human path is unchanged.
-      let maxClassification: number;
-      if (userId.startsWith("peer:")) {
-        const { getPeerRecallCap } = await import("../peer-config.js");
-        maxClassification = getPeerRecallCap(userId.slice("peer:".length));
-      } else {
-        const { loadUsers } = await import("../user-registry.js");
-        const userEntry = loadUsers().byUserId.get(userId);
-        maxClassification = userEntry?.maxClass ?? 1;
-      }
-      // #1928 M4 — explicit tool: deliberate keywords select normal/full.
-      // The keyword contract is unchanged (array wins, non-empty/blanks
-      // rejected); the runtime serves the owner packet with source-safe
-      // refs and owner text. No floors, numeric-ref selection, flag
-      // stripping, or local rendering at this boundary.
-      const rawKeywords = args["keywords"];
-      let terms: string[];
-      if (rawKeywords !== undefined && rawKeywords !== null) {
-        if (!isNonBlankStringArray(rawKeywords)) {
-          return JSON.stringify({ error: "memory_recall: keywords must be a non-empty array of non-blank strings" });
-        }
-        terms = rawKeywords;
-      } else {
-        const rawQuery = args["query"];
-        if (typeof rawQuery !== "string") {
-          return JSON.stringify({ error: "memory_recall: either keywords or query is required" });
-        }
-        const split = rawQuery.match(/[\p{L}\p{N}]+/gu) ?? [];
-        if (split.length === 0) {
-          return JSON.stringify({ error: "memory_recall: query produced no keywords and no keywords were supplied" });
-        }
-        terms = split;
-      }
-      const rawProfile = args["profile"];
-      const profile = rawProfile === undefined || rawProfile === null ? "recall_normal" : rawProfile;
-      if (profile !== "recall_normal" && profile !== "recall_full") {
-        return JSON.stringify({ error: "memory_recall: profile must be recall_normal or recall_full" });
-      }
-      const result = await runtime.recall({
-        // The joined string stays for logging/compatibility; the array below
-        // is the retrieval anchor and is never replaced by this string.
-        query: terms.join(" "),
-        profile,
-        text: terms.join(" "),
-        keywords: terms,
-        userId,
-        limit: parseInt(stringValue(args["limit"] ?? "10"), 10),
-        maxClassification,
-      });
-      // #1837 — tool-path recall summary (the runtime boundary logs detail).
-      logDebug(TAG, `memory_recall: user=${userId} profile=${profile} limit=${stringValue(args["limit"] ?? "10")} maxClass=${maxClassification} keywords=${terms.length} query="${redactSecrets(terms.join(" ")).slice(0, 60)}"`);
-      import("../metrics-collector.js").then(({ recordLatency }) => recordLatency("recall", Date.now() - t0)).catch(err => logAndSwallow(TAG, "record recall latency", err));
-      return JSON.stringify(result);
-    } catch (err) {
-      return JSON.stringify({ error: err instanceof Error ? err.message : String(err) });
-    }
-  },
-};
 
 const todoTool: ToolDefinition = {
   name: "todo_manage",
@@ -940,7 +662,7 @@ import { kanbanTool } from "./kanban-tool.js";
 import { channelPostTool, channelReadTool } from "./channel-tool.js";
 import { artifactPushTool, artifactPullTool, artifactAttachTool } from "./artifact-tools.js";
 
-const ALL_TOOLS: ToolDefinition[] = [bashTool, memoryStoreTool, memoryRecallTool, todoTool, taskTool, sendDocumentTool, peerSessionTool, peerDoorbellTool, secretGetTool, secretFindTool, skillCreateTool, skillUpdateTool, skillPatchTool, skillRemoveTool, mcpTool, kanbanTool, channelPostTool, channelReadTool, artifactAttachTool, ...getDelegationTools(), ...getPeerHelpTools(), ...getOrcTools()];
+const ALL_TOOLS: ToolDefinition[] = [bashTool, todoTool, taskTool, sendDocumentTool, peerSessionTool, peerDoorbellTool, secretGetTool, secretFindTool, skillCreateTool, skillUpdateTool, skillPatchTool, skillRemoveTool, mcpTool, kanbanTool, channelPostTool, channelReadTool, artifactAttachTool, ...getDelegationTools(), ...getPeerHelpTools(), ...getOrcTools()];
 
 // Conditional: artifact store tools (#929)
 if (process.env["ARTIFACT_S3_ENDPOINT"]) {

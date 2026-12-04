@@ -144,9 +144,29 @@ export interface AbmindSleepLike {
  * route snapshot, private memory methods, sleep methods, and lifecycle. No
  * runtime import from the abmind package is required to satisfy it.
  */
+export interface AbmindLifecycleReactInput {
+  identity: {
+    principalId: string;
+    conversationId: string;
+    executionId: string;
+    host: string;
+    origin: string;
+    automaticWriteOwner: string;
+  };
+  emojis: string[];
+  supportRefs: string[];
+}
+
+export interface AbmindLifecycleLike {
+  react?(input: AbmindLifecycleReactInput, idempotencyKey?: string): Promise<unknown>;
+}
+
 export interface AbmindClientLike {
   readonly capabilities: AbmindCapabilitiesLike | null;
   readonly routeSnapshot: AbmindRouteSnapshotV1Like;
+  /** #1980: owner reaction translation. Absent on older clients; the runtime
+   *  narrows it before use. */
+  readonly lifecycle?: unknown;
   /**
    * Bounded push notifications of route changes (diagnostics). Absent on
    * transports without a background route state machine (local Unix).

@@ -95,7 +95,6 @@ Use it for memory and embedding settings such as:
 - `MEMORY_MAX_DB_SIZE_MB`
 - retention and aging settings
 - embedding provider, model, URL, and dimensions
-- ABM-L and context-tier settings
 - sleep limits and quality
 
 Before changing it:

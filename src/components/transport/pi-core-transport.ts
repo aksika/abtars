@@ -46,7 +46,7 @@ export interface PiCoreTransportOptions {
   sandboxPolicy: SandboxPolicy;
   session?: { instructionQueue: Array<import("../spin-types.js").QueuedSessionInstruction>; id: string };
   /** #1552: late-bound memory-tool dependencies holder (runtime + quota). */
-  memoryToolDeps?: import("../memory-store-quota.js").MemoryToolDependenciesHolder;
+  memoryToolDeps?: import("../memory-tool-deps.js").MemoryToolDependenciesHolder;
   maxPromptRounds?: number;
   /** #1940: injectable AgentSession factory loader (tests). Production uses
    *  installed-Pi discovery and fails closed when unavailable. */
@@ -111,7 +111,7 @@ export class PiCoreTransport implements IKiroTransport {
   private _initializing: Promise<void> | null = null;
 
   /** #1552: late-bound memory-tool dependencies; read per execution. */
-  private _memoryToolDeps: import("../memory-store-quota.js").MemoryToolDependenciesHolder;
+  private _memoryToolDeps: import("../memory-tool-deps.js").MemoryToolDependenciesHolder;
   private sleepRunner?: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["sleepRunner"];
   private onSleepEvent?: import("../../utils/abmind-pi-extension.js").AbmindPiExtensionOptions["onSleepEvent"];
   private memoryClient?: import("../abmind-client-contract.js").AbmindClientLike;

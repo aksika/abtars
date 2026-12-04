@@ -76,6 +76,7 @@ export class RecomposableMemoryRuntime implements RecomposableMemoryRuntimeContr
       embed: (input) => resolve().embed(input),
       runMaintenance: (input) => resolve().runMaintenance(input),
       instantStore: (input) => resolve().instantStore(input),
+      react: (input) => resolve().react(input),
       rebuildFtsIndexes: () => resolve().rebuildFtsIndexes(),
 
       // Stable nested object: a consumer that captures `facade.dreamQuestions`

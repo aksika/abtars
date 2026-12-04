@@ -9,7 +9,7 @@ import type { ToolFailureDiagnosticV1 } from "./tool-failure-diagnostic.js";
 import { executeToolCall } from "./tool-registry.js";
 import { PI_CORE_TOOL_RESULT_MAX_CHARS } from "./tool-result-limits.js";
 import { createClientRuntime } from "../memory-runtime.js";
-import type { MemoryToolDependenciesHolder } from "../memory-store-quota.js";
+import type { MemoryToolDependenciesHolder } from "../memory-tool-deps.js";
 import type { SessionType } from "../spin-types.js";
 
 // #1677: a typed tool rejection envelope carries a `reason` code. Only the
@@ -89,13 +89,12 @@ describe("createPiAgentTools", () => {
     }
   });
 
-  it("executes tool through executeToolCall path", async () => {
+  it("presents a registry tool on the executeToolCall path", async () => {
     const ctx = makeContext({
-      sandboxPolicy: buildPolicy("owner", { allowedTools: ["memory_recall"] }),
+      sandboxPolicy: buildPolicy("owner", { allowedTools: ["secret_get"] }),
     });
     const tools = createPiAgentTools(ctx);
-    const recallTool = tools.find((t) => t.name === "memory_recall");
-    expect(recallTool).toBeDefined();
+    expect(tools.find((t) => t.name === "secret_get")).toBeDefined();
   });
 
   it("tool execute returns an AgentToolResult", async () => {
@@ -186,74 +185,6 @@ describe("createPiAgentTools", () => {
       expect(text.length).toBeLessThanOrEqual(PI_CORE_TOOL_RESULT_MAX_CHARS);
       expect(result.details).toEqual({ tool: "secret_get" });
     });
-  });
-
-  it("treats repeated unavailable private writes as completed non-failures", async () => {
-    const instantStore = vi.fn();
-    const client = {
-      capabilities: {
-        version: 1,
-        methods: ["private.instantStore"],
-        domains: ["private"],
-        features: { private_write: "false" },
-      },
-      privateMemory: { instantStore },
-    } as unknown as import("abmind").AbmindClient;
-    depsHolder.current = { runtime: createClientRuntime(client), quota: null as never };
-
-    const onToolFailure = vi.fn();
-    const onToolSuccess = vi.fn();
-    const tools = createPiAgentTools(makeContext({
-      sandboxPolicy: buildPolicy("owner", { allowedTools: ["memory_store"] }),
-      onToolFailure,
-      onToolSuccess,
-      sessionType: "A",
-    }));
-    const storeTool = tools.find(tool => tool.name === "memory_store");
-    expect(storeTool).toBeDefined();
-
-    for (const [index, translated] of ["one", "two", "three"].entries()) {
-      const result = await storeTool!.execute(`call_${index}`, { translated, type: "fact" });
-      const first = result.content[0];
-      expect(first?.type).toBe("text");
-      if (first?.type !== "text") throw new Error("expected text content");
-      expect(first.text).toContain('"retryable":false');
-    }
-
-    expect(instantStore).not.toHaveBeenCalled();
-    expect(onToolFailure).not.toHaveBeenCalled();
-    expect(onToolSuccess).toHaveBeenCalledTimes(3);
-  });
-
-  // #1552 R1: memory_store is visible to Main (A) and Dreamy (D) only.
-  it.each([
-    ["B", "Browse"], ["C", "Code"], ["T", "Task"], ["P", "Peer"], ["S", "System"],
-    ["O", "Orc"], ["W", "Worker"], ["H", "Healer"], ["K", "Skill"],
-  ] as const)("hides memory_store from %s sessions while A and D see it", (type, _label) => {
-    const ctx = makeContext({
-      sandboxPolicy: buildPolicy("owner", { allowedTools: ["memory_store"] }),
-      sessionType: type as SessionType,
-    });
-    const tools = createPiAgentTools(ctx);
-    expect(tools.find(tool => tool.name === "memory_store")).toBeUndefined();
-    const aCtx = makeContext({
-      sandboxPolicy: buildPolicy("owner", { allowedTools: ["memory_store"] }),
-      sessionType: "A",
-    });
-    expect(createPiAgentTools(aCtx).find(tool => tool.name === "memory_store")).toBeDefined();
-    const dCtx = makeContext({
-      sandboxPolicy: buildPolicy("owner", { allowedTools: ["memory_store"] }),
-      sessionType: "D",
-    });
-    expect(createPiAgentTools(dCtx).find(tool => tool.name === "memory_store")).toBeDefined();
-  });
-
-  it("hides memory_store when the session type is missing entirely", () => {
-    const tools = createPiAgentTools(makeContext({
-      sandboxPolicy: buildPolicy("owner", { allowedTools: ["memory_store"] }),
-      sessionType: undefined,
-    }));
-    expect(tools.find(tool => tool.name === "memory_store")).toBeUndefined();
   });
 
   it("throws PiCoreToolExecutionError on exact_repeat from beforeTool", async () => {
@@ -431,32 +362,5 @@ describe("peer deny-all policy (#1786)", () => {
     expect(parsed.error).toMatch(/not available/);
     expect(parsed.reason).toBe("peer_sandbox");
     expect(backendRecall).not.toHaveBeenCalled();
-  });
-});
-
-describe("#1895 memory_recall Pi boundary", () => {
-  function makeRecallContext(): PiCoreToolContext {
-    return {
-      executionId: "exec_kw",
-      userId: "user_1",
-      sandboxPolicy: buildPolicy("owner", { allowedTools: ["memory_recall"] }),
-      safety: createPiExecutionSafetyController(),
-      memoryToolDeps: { current: null },
-    };
-  }
-
-  it("keywords array survives the Pi boundary intact", async () => {
-    const ctx = makeRecallContext();
-    const tools = createPiAgentTools(ctx);
-    const recallTool = tools.find((t) => t.name === "memory_recall");
-    expect(recallTool).toBeDefined();
-    const keywords = ["Migration", "AND", "rollback", "rollback"];
-    await recallTool!.execute("call_kw", { keywords, limit: 5 });
-    const registry = await import("./tool-registry.js");
-    expect(vi.mocked(registry.executeToolCall)).toHaveBeenCalledWith(
-      "memory_recall",
-      { keywords, limit: 5 },
-      expect.objectContaining({ userId: "user_1" }),
-    );
   });
 });

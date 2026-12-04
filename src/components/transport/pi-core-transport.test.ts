@@ -538,7 +538,7 @@ describe("PiCoreTransport", () => {
       candidate: makeCandidates()[0]!,
       sandboxPolicy: { allowedTools: ["*"], allowedRead: ["*"], allowedWrite: ["*"], canExecuteBash: true },
       sessionFactoryLoader: makeFactoryLoader(),
-      memoryToolDeps: { current: { runtime, quota: {} } } as never,
+      memoryToolDeps: { current: { runtime } } as never,
     });
   }
 

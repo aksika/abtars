@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import type {
   AbmindClientLike,
   AbmindClientErrorLike,
+  AbmindLifecycleLike,
   AbmindPrivateMemoryLike,
   AbmindRouteSnapshotV1Like,
   SleepStatusLike,
@@ -24,7 +25,9 @@ export type MemoryRuntimeCapability =
   | "dreamQuestions"
   // #1660: composite local sealed-secret capability (find + resolve on a
   // local route). Absent for signed peers and remote routes.
-  | "sealedSecrets";
+  | "sealedSecrets"
+  // #1980: owner reaction -> durable emotion delta.
+  | "react";
 
 export interface InstantStoreInput {
   userId: string;
@@ -80,6 +83,20 @@ export type InstantStoreResult =
       readonly semanticRevision: number;
     }
   | ({ readonly stored: false; readonly memoriesCount: 0 } & MemoryMutationFailureFields);
+
+export interface ReactInput {
+  userId: string;
+  conversationId: string;
+  emojis: string[];
+  supportRefs: string[];
+  idempotencyKey: string;
+}
+
+export interface ReactResult {
+  status: "applied" | "ignored";
+  applied: number;
+  ignored: number;
+}
 
 export interface RecordMessageInput {
   userId: string;
@@ -415,6 +432,8 @@ export interface AbtarsMemoryRuntime {
   embed(input: EmbeddingInput): Promise<EmbeddingResult>;
   runMaintenance(input: MaintenanceInput): Promise<MaintenanceResult>;
   instantStore(input: InstantStoreInput): Promise<InstantStoreResult>;
+  /** #1980: owner reaction on supported answer memories. */
+  react(input: ReactInput): Promise<ReactResult>;
   rebuildFtsIndexes(): Promise<{ rebuilt: string[] }>;
   /** #1515: optional owner-scoped dream-question lifecycle. Presence of the
    *  `dreamQuestions` capability is checked independently of core recall. */
@@ -468,6 +487,9 @@ function projectCapabilities(client: AbmindClientLike): Set<MemoryRuntimeCapabil
   // the negotiated method set implies a local route.
   if (methods.has("private.findSealedSecrets") && methods.has("private.resolveSealedSecret")) {
     result.add("sealedSecrets");
+  }
+  if (methods.has("private.lifecycleReact") && features["private_write"] === "true") {
+    result.add("react");
   }
 
   return result;
@@ -839,6 +861,40 @@ export function createClientRuntime(client: AbmindClientLike): AbtarsMemoryRunti
       }
     },
 
+    async react(input: ReactInput): Promise<ReactResult> {
+      requireClientCapability(capabilities, "react");
+      const lifecycle = client.lifecycle as AbmindLifecycleLike | undefined;
+      const react = lifecycle?.react;
+      if (typeof react !== "function") throw new Error("Memory capability unavailable: react");
+      const result = await react.call(lifecycle, {
+        identity: {
+          principalId: input.userId,
+          conversationId: input.conversationId,
+          executionId: `react:${input.idempotencyKey}`,
+          host: "abtars",
+          origin: "main",
+          automaticWriteOwner: input.userId,
+        },
+        emojis: [...input.emojis],
+        supportRefs: [...input.supportRefs],
+      }, input.idempotencyKey) as unknown;
+      if (result && typeof result === "object") {
+        const status = (result as Record<string, unknown>)["status"];
+        if (status === "applied" || status === "ignored") {
+          return {
+            status,
+            applied: typeof (result as Record<string, unknown>)["applied"] === "number"
+              ? (result as Record<string, unknown>)["applied"] as number
+              : 0,
+            ignored: typeof (result as Record<string, unknown>)["ignored"] === "number"
+              ? (result as Record<string, unknown>)["ignored"] as number
+              : 0,
+          };
+        }
+      }
+      return { status: "ignored", applied: 0, ignored: 0 };
+    },
+
     async rebuildFtsIndexes(): Promise<{ rebuilt: string[] }> {
       requireClientCapability(capabilities, "rebuildFts");
       return (await pm.rebuildFtsIndexes()) as { rebuilt: string[] };
@@ -986,6 +1042,7 @@ export function createDisabledRuntime(): AbtarsMemoryRuntime {
     embed: async () => { unavailable("embed"); return { vectors: [], model: "" }; },
     runMaintenance: async () => { unavailable("runMaintenance"); return { ok: false, summary: "Memory disabled" }; },
     instantStore: async () => { unavailable("instantStore"); return { stored: false, memoriesCount: 0, code: "memory_unavailable", message: "Memory is disabled", requestId: "", retryable: false, action: "stop" as const, stage: "pre_dispatch" as const }; },
+    react: async () => { unavailable("react"); return { status: "ignored" as const, applied: 0, ignored: 0 }; },
     rebuildFtsIndexes: async () => { unavailable("rebuildFtsIndexes"); return { rebuilt: [] }; },
     dreamQuestions: {
       list: async () => { unavailable("dreamQuestions.list"); return { questions: [] }; },
@@ -1016,6 +1073,7 @@ export function createUnavailableRuntime(): AbtarsMemoryRuntime {
     embed: async () => { unavailable("embed"); return { vectors: [], model: "" }; },
     runMaintenance: async () => { unavailable("runMaintenance"); return { ok: false, summary: "Memory disabled" }; },
     instantStore: async () => { unavailable("instantStore"); return { stored: false, memoriesCount: 0, code: "memory_unavailable", message: "Memory unavailable", requestId: "", retryable: false, action: "stop" as const, stage: "pre_dispatch" as const }; },
+    react: async () => { unavailable("react"); return { status: "ignored" as const, applied: 0, ignored: 0 }; },
     rebuildFtsIndexes: async () => { unavailable("rebuildFtsIndexes"); return { rebuilt: [] }; },
     dreamQuestions: {
       list: async () => { unavailable("dreamQuestions.list"); return { questions: [] }; },

@@ -44,6 +44,7 @@ function makeReadyRuntime(overrides: Partial<AbtarsMemoryRuntime> = {}): AbtarsM
     embed: vi.fn(async () => ({ vectors: [], model: "m" })),
     runMaintenance: vi.fn(async () => ({ ok: true, summary: "ok" })),
     instantStore: vi.fn(async () => ({ stored: true as const, memoriesCount: 1, memoryId: 5, semanticRevision: 1 })),
+    react: vi.fn(async () => ({ status: "ignored" as const, applied: 0, ignored: 0 })),
     rebuildFtsIndexes: vi.fn(async () => ({ rebuilt: [] })),
     dreamQuestions: {
       list: vi.fn(async () => ({ questions: [] })),

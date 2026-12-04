@@ -76,16 +76,10 @@ export interface BootCtx {
    */
   memoryRecomposition: MemoryRecompositionSupervisor | null;
   /**
-   * #1552: bridge-owned durable memory_store quota service. Created and
-   * closed by phase-pipeline-deps / bridge shutdown; read by every Pi
-   * transport through the memory-tool dependency holder.
+   * #1552: late-bound memory-tool dependencies. Populated by
+   * phase-pipeline-deps once memory resolves; cleared before shutdown.
    */
-  memoryStoreQuota: import("../components/memory-store-quota.js").MemoryStoreQuota | null;
-  /**
-   * #1552: late-bound memory-tool dependencies (runtime + quota). Populated
-   * by phase-pipeline-deps once memory resolves; cleared before shutdown.
-   */
-  memoryToolDependencies: import("../components/memory-store-quota.js").MemoryToolDependenciesHolder;
+  memoryToolDependencies: import("../components/memory-tool-deps.js").MemoryToolDependenciesHolder;
   transport: IKiroTransport | null;
   heartbeat: HeartbeatSystem | null;
   cronQueue: CronQueue | null;
@@ -196,17 +190,13 @@ export interface BootCtx {
 }
 
 /**
- * Detach memory tools before closing their quota ledger.
- *
- * Transports keep the holder by reference, so clearing it first makes any
- * late tool execution fail closed instead of observing a closed quota.
+ * Detach memory tools before shutdown. Transports keep the holder by
+ * reference, so clearing it makes any late tool execution fail closed.
  */
 export function clearMemoryToolDependencies(
-  ctx: Pick<BootCtx, "memoryToolDependencies" | "memoryStoreQuota">,
+  ctx: Pick<BootCtx, "memoryToolDependencies">,
 ): void {
   ctx.memoryToolDependencies.current = null;
-  ctx.memoryStoreQuota?.close();
-  ctx.memoryStoreQuota = null;
 }
 
 /**
@@ -234,7 +224,6 @@ export function createBootCtx(overrides: Partial<BootCtx> = {}): BootCtx {
     client: null,
     memoryRuntime: createDisabledRuntime(),
     memoryRecomposition: null,
-    memoryStoreQuota: null,
     memoryToolDependencies: { current: null },
     transport: null,
     heartbeat: null,

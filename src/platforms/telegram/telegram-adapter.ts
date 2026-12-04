@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import { getPlatformCommands } from "../../components/command-registry.js";
 import { abtarsHome } from "../../paths.js";
 /**
@@ -499,6 +500,26 @@ export class TelegramAdapter implements PlatformAdapter {
       } else {
         logDebug(TAG, `Reaction on msg ${reaction.message_id} — answer tracked (${record.support.length} ref(s))`);
         feedbackSuffix = " (memory: answer tracked)";
+        // #1980: memory semantics live in abmind. Best-effort; the chat flow
+        // and the model signal never depend on this write.
+        if (typeof this.deps.memoryRuntime.supports === "function"
+          && this.deps.memoryRuntime.supports("react") && record.support.length > 0) {
+          const idempotencyKey = createHash("sha256")
+            .update(`telegram\0${chatId}\0${reaction.message_id}\0${user.id}\0${[...emojis].sort().join(",")}`, "utf-8")
+            .digest("hex");
+          try {
+            const result = await this.deps.memoryRuntime.react({
+              userId: actorUserId,
+              conversationId: `telegram:${chatId}`,
+              emojis,
+              supportRefs: [...record.support],
+              idempotencyKey,
+            });
+            logDebug(TAG, `Reaction memory update: ${result.status} (${result.applied} applied, ${result.ignored} ignored)`);
+          } catch (err) {
+            logAndSwallow(TAG, "telegram reaction memory", err);
+          }
+        }
       }
     }
 

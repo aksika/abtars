@@ -29,7 +29,7 @@ import { createClientRuntime, type AbtarsMemoryRuntime } from "../../components/
 import { HostToolService } from "../../components/host-tool-service.js";
 import { SealedSecretHandles } from "../../components/sealed-secret-handles.js";
 import { executeToolCall, getSealedSecretHandles, setHostToolService } from "../../components/transport/tool-registry.js";
-import type { MemoryToolDependenciesHolder } from "../../components/memory-store-quota.js";
+import type { MemoryToolDependenciesHolder } from "../../components/memory-tool-deps.js";
 import {
   SealedTokenRegistry,
   startSealedToolSocket,
@@ -122,7 +122,7 @@ describe("#1660 cross-adapter sealed acceptance", () => {
     });
     setHostToolService(hostService);
 
-    holder = { current: { runtime, quota: undefined as never } };
+    holder = { current: { runtime } };
 
     // ACP adapter boundary: authenticated local tool socket.
     registry = new SealedTokenRegistry();

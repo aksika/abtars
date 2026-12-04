@@ -172,7 +172,7 @@ describe("PiAgentSessionStore (#1940)", () => {
         maxContext: 128000,
         source: "primary",
       },
-      sandboxPolicy: buildPolicy("owner", { allowedTools: ["memory_recall"] }),
+      sandboxPolicy: buildPolicy("owner", { allowedTools: ["secret_get"] }),
       sessionType: "A",
     });
     expect(session).toBe(sessions[0]);
@@ -189,7 +189,8 @@ describe("PiAgentSessionStore (#1940)", () => {
     expect(loaderOptions.noThemes).toBe(true);
     expect(loaderOptions.noContextFiles).toBe(true);
     const createOptions = seen[0]!;
-    expect(createOptions.tools).toContain("memory_recall");
+    expect(createOptions.tools).toContain("secret_get");
+    expect(createOptions.tools).not.toContain("memory_recall");
     expect(createOptions.noTools).toBe("all");
     expect((createOptions.customTools as Array<{ name: string }>).map((t) => t.name)).toEqual(createOptions.tools);
     expect(session.getActiveToolNames()).toEqual(createOptions.tools);
@@ -248,8 +249,8 @@ describe("PiAgentSessionStore (#1940)", () => {
           execute: (id: string, params: unknown, signal?: AbortSignal) => Promise<unknown>;
         }>;
         const session = makeFakeSession(customTools.map((t) => t.name));
-        const recall = customTools.find((t) => t.name === "memory_recall")!;
-        void recall.execute("call-1", {}, undefined).catch(() => undefined);
+        const secretGet = customTools.find((t) => t.name === "secret_get")!;
+        void secretGet.execute("call-1", { name: "x" }, undefined).catch(() => undefined);
         return { session };
       }),
       SessionManager: { inMemory: vi.fn(() => ({})) },
@@ -270,7 +271,7 @@ describe("PiAgentSessionStore (#1940)", () => {
     await store.ensureSession("k1", {
       systemPrompt: "sys",
       candidate: { model: "m1", provider: "openai", endpoint: "https://x", maxContext: 1000, source: "primary" },
-      sandboxPolicy: buildPolicy("owner", { allowedTools: ["memory_recall"] }),
+      sandboxPolicy: buildPolicy("owner", { allowedTools: ["secret_get"] }),
     });
     // The open-time tool call above ran with no live turn authority, so it
     // fails closed instead of capturing anything.
@@ -351,7 +352,8 @@ describe("PiAgentSessionStore (#1940)", () => {
       }),
     });
     const scheduledTools = live.session.getActiveToolNames();
-    expect(scheduledTools).toContain("memory_recall");
+    expect(scheduledTools.length).toBeGreaterThan(0);
+    expect(scheduledTools).not.toContain("memory_recall");
     expect(scheduledTools).not.toContain("send_document");
     live.session.emit({ type: "agent_settled", aborted: false });
     live.session.setStreaming(false);
