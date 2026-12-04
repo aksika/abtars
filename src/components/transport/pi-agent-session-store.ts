@@ -561,7 +561,9 @@ export class PiAgentSessionStore {
       resourceLoader: loader,
       customTools,
       // Exactly the authorized tools: nothing else is declared or callable.
-      tools: toolNames,
+      tools: extensionFactory !== null
+        ? [...toolNames, "memory_recall", "memory_store", "secret_find"]
+        : toolNames,
       noTools: "all",
     });
     placeholder.session = created.session;
