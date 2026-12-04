@@ -253,6 +253,27 @@ describe("handleInboundMessage", () => {
     expect(adapter.sendMessage).toHaveBeenCalledWith("100", "Hello from Kiro!", expect.any(Object));
   });
 
+  it("passes the master as the Pi capture owner while keeping the sender as author", async () => {
+    const owner = { userId: "owner", role: "master" as const, maxClass: 3, tools: ["all"], platforms: { telegram: 100 } };
+    const member = { userId: "member", role: "user" as const, maxClass: 1, tools: [], platforms: { telegram: 200 } };
+    setUserRegistryOverride({
+      users: [owner, member],
+      byUserId: new Map([[owner.userId, owner], [member.userId, member]]),
+      byPlatformId: new Map([["telegram:100", owner], ["telegram:200", member]]),
+    });
+    const adapter = mockAdapter();
+    const deps = mockDeps(transport);
+    const spin = vi.fn(deps.sessionManager.spin);
+    deps.sessionManager.spin = spin;
+
+    await handleInboundMessage(makeMsg({ userId: "member", channelId: "200" }), adapter, deps);
+
+    expect(spin).toHaveBeenCalledWith(expect.objectContaining({
+      userId: "member",
+      hostTurn: expect.objectContaining({ owner: "owner" }),
+    }));
+  });
+
   it("sets and clears reaction around response", async () => {
     const adapter = mockAdapter();
     const deps = mockDeps(transport);

@@ -49,6 +49,8 @@ export interface PromptRequestContext {
     /** Whether the session may use memory at all. This decides whether the
      *  extension is loaded; `memory` above decides each turn. */
     sessionMemory?: boolean;
+    /** Configured automatic-write owner; the sender stays the message author. */
+    owner?: string;
     recallObserver?: (packet: import("../abmind-client-contract.js").OwnedRecallPacketLike) => void;
   };
   /** #1502 Task 10: task-local cwd/env; never mutate process.env. */

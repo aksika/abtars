@@ -443,6 +443,10 @@ export async function handleInboundMessage(
       && !msg.isGroup
       && registry.byUserId.get(userId)?.role !== "guest"
       && hostSessionType !== "K";
+    // #1975: the master owns automatic capture; the sender in userId stays
+    // the message author (messages.user_id), so non-guest users keep their
+    // own history without widening the daemon's write-owner allowlist.
+    const hostTurnOwner = registry.users.find(u => u.role === "master")?.userId ?? userId;
     let observedRecall: import("./abmind-client-contract.js").OwnedRecallPacketLike | null = null;
     const hostTurn = {
       kind: hostTurnKind,
@@ -450,6 +454,7 @@ export async function handleInboundMessage(
       ...(scheduledAnnouncement?.savedText !== undefined ? { captureText: scheduledAnnouncement.savedText } : {}),
       memory: hostTurnMemory,
       sessionMemory: deps.memoryConfig.memoryEnabled,
+      owner: hostTurnOwner,
       recallObserver: (packet: import("./abmind-client-contract.js").OwnedRecallPacketLike): void => {
         observedRecall = packet;
       },

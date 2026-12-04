@@ -25,6 +25,8 @@ export interface AbmindPiTurnHost {
   captureText?: string;
   /** Per-turn memory admission (group/guest/skill turns stay out). */
   memory?: boolean;
+  /** Configured automatic-write owner; the sender stays the message author. */
+  owner?: string;
   recallObserver?: (packet: OwnedRecallPacketLike) => void;
 }
 

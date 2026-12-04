@@ -311,6 +311,8 @@ export interface SpinSessionSpec {
     memory: boolean;
     /** Whether the session may use memory at all. */
     sessionMemory?: boolean;
+    /** Configured automatic-write owner; the sender stays the message author. */
+    owner?: string;
     recallObserver?: (packet: import("./abmind-client-contract.js").OwnedRecallPacketLike) => void;
   };
   // NOTE: no `stream` field. Streaming is a transport property

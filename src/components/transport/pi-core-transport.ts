@@ -640,6 +640,7 @@ export class PiCoreTransport implements IKiroTransport {
                   prompt: context.hostTurn.rawText,
                   ...(context.hostTurn.captureText !== undefined ? { captureText: context.hostTurn.captureText } : {}),
                   memory: context.hostTurn.memory,
+                  ...(context.hostTurn.owner !== undefined ? { owner: context.hostTurn.owner } : {}),
                   ...(context.hostTurn.recallObserver !== undefined ? { recallObserver: context.hostTurn.recallObserver } : {}),
                 },
               }
