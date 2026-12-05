@@ -415,7 +415,7 @@ describe("PiCoreTransport", () => {
       role: "main",
       systemPrompt: "MAIN-SOUL-BUNDLE",
       candidate: makeCandidates()[0]!,
-      sandboxPolicy: { allowedTools: ["memory_recall"], allowedRead: ["*"], allowedWrite: ["*"], canExecuteBash: false },
+      sandboxPolicy: { allowedTools: ["secret_get"], allowedRead: ["*"], allowedWrite: ["*"], canExecuteBash: false },
       sessionFactoryLoader: loader,
     });
     await t.initialize();
@@ -423,7 +423,8 @@ describe("PiCoreTransport", () => {
     expect(text).toBe("ok");
     expect(FakeAgentSessionStore.created).toHaveLength(1);
     const options = FakeAgentSessionStore.created[0]!;
-    expect(options.tools).toContain("memory_recall");
+    expect(options.tools).toContain("secret_get");
+    expect(options.tools).not.toContain("memory_recall");
     expect(options.noTools).toBe("all");
     expect(loader.factory.SessionManager.inMemory).toHaveBeenCalled();
     expect(loader.factory.SettingsManager.inMemory).toHaveBeenCalled();
